@@ -229,7 +229,8 @@ repo_from_installed_image() {
     image=$(panel_image "$COMPOSE_FILE") || return 1
     [[ "$image" == ghcr.io/* ]] || return 1
     image=${image#ghcr.io/}
-    printf '%s\n' "${image%%[:@]*}"
+    image=${image%%[:@]*}
+    printf '%s\n' "${image%-panel}"
 }
 
 resolve_repo() {
@@ -300,7 +301,7 @@ install_marzneshin() (
     if [ "$nightly" = true ]; then
         tag=nightly
     fi
-    image="ghcr.io/${FETCH_REPO,,}:$tag"
+    image="ghcr.io/${FETCH_REPO,,}-panel:$tag"
     tmp=$(mktemp -d)
     trap 'rm -rf -- "$tmp"' EXIT
 

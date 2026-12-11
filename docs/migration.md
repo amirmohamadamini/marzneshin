@@ -6,7 +6,7 @@ These steps use Linux, Bash and Docker Compose v2 with the upstream installer's 
 
 ## Check compatibility first
 
-| Check | What to expect in v0.8.0 |
+| Check | What to expect in v0.8.1 |
 | --- | --- |
 | Database | Upstream [v0.7.4](https://github.com/marzneshin/marzneshin/tree/v0.7.4) and [d3b25e2](https://github.com/marzneshin/marzneshin/commit/d3b25e23c4977c63eacc6aca591e0cdf0c2bcd68) share the fork's migration history and Alembic head `57eba0a293f2`. No data conversion is needed at this revision. |
 | Protocols | Hysteria2, TUIC, ShadowTLS and WireGuard rows can still load, but subscriptions omit affected hosts and entire chains containing them. The `/sub/{username}/{key}/wireguard` endpoint is gone. Move affected users to VMess, VLESS, Trojan, Shadowsocks or Shadowsocks 2022 inbounds supported by their clients before switching. |
@@ -35,12 +35,11 @@ Check `SQLALCHEMY_DATABASE_URL` in the active service environment and `.env` pri
 
 ### 2. Pull the fork and save the old image
 
-The published image supports Linux AMD64 and ARM64. Use a GitHub account with package access and enter a classic token with `read:packages` at the password prompt. Use the same Docker user for login and pulls. See [GitHub's registry instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+The published image supports Linux AMD64 and ARM64. Use the versioned panel image from the publishing repository. If the registry requires authentication, use the matching architecture archive and checksum from the GitHub release as described in the [release notes](../CHANGELOG.md). After loading the archive skip the pull and check the local image ID instead of the registry digest.
 
 ```bash
-sudo docker login ghcr.io
 read -r -p 'Publishing GitHub repository (owner/repository): ' source_repo
-fork="ghcr.io/${source_repo,,}:v0.8.0"
+fork="ghcr.io/${source_repo,,}-panel:v0.8.1"
 sudo docker pull "$fork"
 sudo docker image inspect --format '{{index .RepoDigests 0}}' "$fork"
 rollback="marzneshin-local:before-fork-$(date +%Y%m%d%H%M%S)"
@@ -48,7 +47,7 @@ sudo docker image tag "$(sudo docker inspect --format '{{.Image}}' "$panel")" "$
 echo "$rollback"
 ```
 
-Record the rollback tag and the pulled digest outside this shell. Compare the digest with the target release notes. The `v0.8.0` tag has been rebuilt in place. Use the full `ghcr.io/owner/repository@sha256:…` reference from the release for an immutable deployment. If the pull or verification fails, leave the old panel running.
+Record the rollback tag and the pulled digest outside this shell. Compare the digest with the target release notes. Use the full `ghcr.io/owner/repository-panel@sha256:…` reference from the release for an immutable deployment. If the pull or verification fails, leave the old panel running.
 
 The repository sample reads `MARZNESHIN_IMAGE` and `MARZNODE_IMAGE` from the Compose environment. Set `MARZNODE_IMAGE` to the current node image if you use the sample. If you already use that sample with variable substitution, set `MARZNESHIN_IMAGE` to the full verified panel image reference in the Compose project’s local `.env` file. Existing installed Compose files with a literal image reference need no new variable. Keep the existing file when upgrading.
 
@@ -75,7 +74,7 @@ Record the backup path. If any step fails, stop and resolve it before proceeding
 Edit the existing `/etc/opt/marzneshin/docker-compose.yml` with `sudoedit`. Under `services.marzneshin`, replace only the `image` line with the verified image reference. Replace `owner/repository` below with the lowercase publishing repository you verified in step 2.
 
 ```yaml
-image: ghcr.io/owner/repository:v0.8.0
+image: ghcr.io/owner/repository-panel:v0.8.1
 ```
 
 Keep the original environment, database service, mounts, networking, ports, TLS settings and Marznode image. Validate the file and confirm the resolved panel image before starting it.
@@ -107,11 +106,11 @@ dc exec -T marzneshin alembic current
 3. If the schema and stored data remain compatible and healthy, reuse the current database. If the upgrade changed the schema or damaged data, restore the verified pre-migration backup into separate storage and point the old panel there. Reconcile later writes before reopening access. Never start the older application against an incompatible schema.
 4. Run `dc config --quiet`, then `dc up -d --no-deps --pull never marzneshin`. Repeat the checks above. Keep the backup until users and subscriptions are confirmed working.
 
-## Returning to v0.8.0 from the v0.8.1 development build
+## Returning to v0.8.0 from v0.8.1
 
 The Statistics page and traffic optimizations use existing records. No schema or index changes, new required settings or Marznode upgrades are needed. Both versions use Alembic head `57eba0a293f2`. Keep your working v0.8.0 image pinned locally and take the backup described above before switching.
 
-To return, stop the candidate and pause other writers. Confirm the revision and database integrity, then follow the rollback steps above with your saved v0.8.0 panel image and the **current healthy database**. Do not run an Alembic downgrade or restore an older snapshot over newer traffic. Compare user totals, hourly usage and notification settings after restart. The Statistics page is unavailable on v0.8.0.
+To return, stop the v0.8.1 panel and pause other writers. Confirm the revision and database integrity, then follow the rollback steps above with your saved v0.8.0 panel image and the **current healthy database**. Do not run an Alembic downgrade or restore an older snapshot over newer traffic. Compare user totals, hourly usage and notification settings after restart. The Statistics page is unavailable on v0.8.0.
 
 After switching panel versions, reload open dashboard tabs so they use the matching JavaScript bundle. Start at Home if a saved Statistics link no longer opens. Sign in with an existing admin and verify that the Users table and available menus match that account’s permissions.
 

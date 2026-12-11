@@ -83,3 +83,7 @@ Before merging, require the [documentation review check](../.github/workflows/do
 ## Optional pull request notifications
 
 Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to send pull request numbers and links. Set `TELEGRAM_THREAD_ID` only for a topic. Without the two required secrets, the notification step is skipped.
+
+## Release builds
+
+Version tags build the panel for Linux AMD64 and ARM64. The Package workflow uses the lowercase repository path with a `-panel` suffix and exports both Docker archives plus checksums as the short-lived `release-images` artifact. Verify these files before attaching them to a stable release.

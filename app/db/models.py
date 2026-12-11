@@ -191,7 +191,7 @@ class User(Base):
     )
     data_limit = Column(BigInteger)
     data_limit_reset_strategy = Column(
-        Enum(UserDataUsageResetStrategy),
+        Enum(UserDataUsageResetStrategy, name="userdatalimitresetstrategy"),
         nullable=False,
         default=UserDataUsageResetStrategy.no_reset,
     )

@@ -68,7 +68,7 @@ jobs:
       - name: Set image repository
         id: image
         shell: bash
-        run: printf 'repository=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: printf 'repository=ghcr.io/%s-panel\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v4
@@ -89,6 +89,29 @@ jobs:
           tags: |
             ${{ steps.image.outputs.repository }}:latest
             ${{ steps.image.outputs.repository }}:${{ github.ref_name }}
+
+      - name: Export release images
+        if: github.event_name == 'push'
+        env:
+          IMAGE: ${{ steps.image.outputs.repository }}:${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/images"
+          cd "$RUNNER_TEMP/images"
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/$arch" "$IMAGE"
+            docker image save --platform "linux/$arch" "$IMAGE" | gzip -1 > "marzneshin-linux-$arch.tar.gz"
+          done
+          sha256sum *.tar.gz > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: release-images
+          path: ${{ runner.temp }}/images/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Nightly build and push for docker
         if: ${{ github.event_name == 'schedule' || github.event.inputs.build-target == 'nightly'}}

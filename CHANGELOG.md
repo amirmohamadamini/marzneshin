@@ -1,0 +1,25 @@
+# v0.8.1
+
+## Highlights
+
+- Compare admin traffic and user counts in Statistics. Regular admins see their own users. Sudo admins can compare owners and view node rankings. Charts reuse existing hourly records.
+- Use the dark dashboard and subscription page with locally served assets, Persian right-to-left layouts and a left-to-right Xray editor.
+- Home now reads six counters in one query. Traffic recording uses set lookups and batches threshold checks. Tables keep rows visible during refreshes.
+- PostgreSQL bulk user inserts now use the enum name already present in the database.
+
+## Upgrade and rollback
+
+Read the [migration guide](docs/migration.md) before changing an existing installation. Keep your database, configuration, node image and a local copy of the previous panel image. No schema migration from v0.8.0 is required. The Alembic head stays at `57eba0a293f2`.
+
+The sample Compose files require `MARZNODE_IMAGE`. Set `MARZNESHIN_IMAGE` to the versioned panel image for the production sample. Existing literal image references do not require new environment variables.
+
+## Docker images
+
+The registry path is `ghcr.io/owner/repository-panel:v0.8.1`, using the lowercase GitHub owner and repository name. This package is separate from previous builds. For offline installation, download `SHA256SUMS` and the matching Linux image from this release. Use `amd64` for x86-64 or `arm64` for 64-bit ARM. In a directory containing those two files, run the following for AMD64, substituting `arm64` where applicable.
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS &&
+sudo docker load -i marzneshin-linux-amd64.tar.gz
+```
+
+Use the loaded image name in Compose and start the panel with `--pull never` when using the offline archive.
