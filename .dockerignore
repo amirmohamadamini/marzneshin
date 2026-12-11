@@ -1,0 +1,22 @@
+# Include only inputs used by the production and preview builds.
+*
+!app/
+!cli/
+!dashboard/
+!alembic.ini
+!main.py
+!marzneshin-cli.py
+!makefile
+!requirements.txt
+!pyproject.toml
+!LICENSE
+!.npmrc
+**/.git
+**/__pycache__
+**/*.py[cod]
+**/.env*
+**/*.sqlite3*
+**/*.log
+**/node_modules
+v2ray-core
+xray-core

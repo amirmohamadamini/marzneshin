@@ -1,0 +1,21 @@
+services:
+  marzneshin:
+    build: .
+    restart: always
+    env_file: .env
+    volumes:
+      - /var/lib/marzneshin:/var/lib/marzneshin
+
+  marznode:
+    image: "${MARZNODE_IMAGE:?Set MARZNODE_IMAGE to the full Marznode image reference}"
+    restart: always
+    environment:
+      SERVICE_ADDRESS: "127.0.0.1"
+      INSECURE: "True"
+      XRAY_EXECUTABLE_PATH: "/usr/local/bin/xray"
+      XRAY_ASSETS_PATH: "/usr/local/lib/xray"
+      XRAY_CONFIG_PATH: "/var/lib/marznode/xray_config.json"
+      SSL_KEY_FILE: "./server.key"
+      SSL_CERT_FILE: "./server.cert"
+    volumes:
+      - /var/lib/marznode:/var/lib/marznode

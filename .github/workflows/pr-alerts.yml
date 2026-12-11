@@ -1,0 +1,31 @@
+name: PR Telegram Notification
+
+on:
+  pull_request:
+    types: [opened, reopened]
+
+jobs:
+  notify-telegram:
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      ALERTS_ENABLED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+    steps:
+      - name: Send Telegram notification
+        if: env.ALERTS_ENABLED == 'true'
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          options=()
+          if [[ -n "$THREAD_ID" ]]; then
+            options+=(--data-urlencode "message_thread_id=$THREAD_ID")
+          fi
+          curl --fail --silent --show-error --output /dev/null \
+            --data-urlencode "chat_id=$CHAT_ID" \
+            --data-urlencode "text=New pull request #$PR_NUMBER $PR_URL" \
+            "${options[@]}" "https://api.telegram.org/bot$BOT_TOKEN/sendMessage"

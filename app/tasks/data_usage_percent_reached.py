@@ -1,0 +1,66 @@
+import asyncio
+from itertools import batched
+
+from sqlalchemy import case
+from sqlalchemy.orm import Session
+
+from app.config import NOTIFY_REACHED_USAGE_PERCENT
+from app.db.models import User
+from app.models.notification import UserNotification
+from app.models.user import UserResponse
+from app.notification import get_notification_manager, notify
+
+
+# Each user adds three bind parameters. Leave room below SQLite's 999 limit.
+_USAGE_CHECK_BATCH_SIZE = 300
+
+
+async def data_usage_percent_reached(db: Session, users_usage: list) -> None:
+    """Schedule notifications for users crossing the usage threshold."""
+
+    if not users_usage:
+        return
+    try:
+        get_notification_manager()
+    except ValueError:
+        return
+
+    users_usage_dict = {user["id"]: user["value"] for user in users_usage}
+
+    # The projected usage is for notification payloads. The recorder writes it.
+    with db.no_autoflush:
+        for batch in batched(
+            users_usage_dict.items(), _USAGE_CHECK_BATCH_SIZE
+        ):
+            increases = dict(batch)
+            case_stmt = case(
+                *[
+                    (User.id == user_id, User.used_traffic + increase_amount)
+                    for user_id, increase_amount in increases.items()
+                ],
+                else_=User.used_traffic,
+            )
+            exceeding_users = (
+                db.query(User)
+                .filter(
+                    User.id.in_(increases),
+                    User.data_limit.isnot(None),
+                    User.data_limit > 0,
+                    (User.used_traffic / User.data_limit) * 100
+                    < NOTIFY_REACHED_USAGE_PERCENT,
+                    (case_stmt / User.data_limit) * 100
+                    > NOTIFY_REACHED_USAGE_PERCENT,
+                )
+                .all()
+            )
+
+            for user in exceeding_users:
+                user.used_traffic += increases[user.id]
+                asyncio.ensure_future(
+                    notify(
+                        action=UserNotification.Action.reached_usage_percent,
+                        user=UserResponse.model_validate(user),
+                    )
+                )
+
+    db.expunge_all()

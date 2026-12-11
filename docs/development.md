@@ -1,0 +1,85 @@
+# Development guide
+
+## Run locally
+
+Use Python 3.12 to match Docker and CI. From the repository root, create and activate a virtual environment and install the dependencies.
+
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install black==25.12.0 pytest pytest-alembic
+[ -f .env ] || cp .env.example .env
+```
+
+In PowerShell, activate with `./.venv/Scripts/Activate.ps1` and copy the environment file with `if (!(Test-Path .env)) { Copy-Item .env.example .env }`.
+
+Set `DEBUG=true` in `.env` when running the API with Vite. Without a database override, local development uses SQLite at `db.sqlite3`.
+
+```sh
+alembic upgrade head
+python main.py
+```
+
+The API defaults to port 8000. Set `DOCS=true` to enable `/docs`. Run `python marzneshin-cli.py --help` for administrator setup and other CLI commands.
+
+Use Node.js 24 and pnpm 9 for the dashboard. From `dashboard/`, run the following in a second terminal.
+
+```sh
+pnpm install --frozen-lockfile
+VITE_BASE_API=http://localhost:8000/api/ pnpm dev
+```
+
+In PowerShell, set `$env:VITE_BASE_API = 'http://localhost:8000/api/'` before running `pnpm dev`. If Vite cannot resolve the Git version, set `VITE_LATEST_APP_VERSION=dev` in the environment.
+
+## Project layout and conventions
+
+- `main.py` starts the FastAPI app in `app/marzneshin.py`. Routes are in `app/routes/`, API schemas in `app/models/`, and SQLAlchemy models, CRUD and Alembic revisions in `app/db/`. The Typer CLI lives in `marzneshin-cli.py` and `cli/`.
+- Use `AdminDep` or `SudoAdminDep` for protected endpoints and preserve ownership and service-access checks for non-sudo admins. Subscription endpoints use `SubUserDep` for token validation.
+- Define environment settings in `app/config/env.py` and document them in `.env.example`. For schema changes outside the rollback compatibility window, review a new Alembic revision, preserve released revisions and keep a single migration head across all supported engines. Edit `app/marznode/marznode.proto` before regenerating Python stubs and preserve Marznode protocol compatibility.
+- The React dashboard uses TanStack Router file routes in `dashboard/src/routes/`. Entity queries and mutations belong in the module's `api/` directory, shared UI lives in `src/common/components/`, and imports can use the `@marzneshin/*` alias. Regenerate `src/routeTree.gen.ts` through Vite. Use `t("...")` for user-visible text, add the English key to `dashboard/public/locales/en.json`, and run `bash tools/check_translations.sh` from the repository root.
+- Validate the current admin in the dashboard route before loading children and reuse its role in sudo routes. Show placeholders on initial table loads and keep loaded rows visible when refreshing the same query. Clear them when changing owners or filters. The statistics API at `GET /api/system/stats/overview` enforces sudo-only admin comparisons, owner selection and node rankings. Reuse hourly `NodeUserUsage` records and return rankings in descending traffic order so the dashboard can scale its bars from the first row.
+- Keep secrets out of the repository, including local environment files, databases, private keys and tokens.
+
+## Verify changes
+
+Before committing or merging, use the diff against the target branch to identify which checks apply. Record the checks that ran and their results, failure details and the reason for any skipped check.
+
+For backend changes in `app/`, `cli/`, `tests/` or `alembic.ini`, run the format, import and test checks from the repository root. Set `SQLALCHEMY_DATABASE_URL` to a disposable database before running migration tests. Format changed Python files with the pinned Black version and review the diff.
+
+```sh
+python -m black --check app
+python -c "import app.marzneshin"
+python -m pytest tests -q
+```
+
+The backend CI matrix exercises migrations on SQLite, PostgreSQL, MySQL and MariaDB. The suite also covers notifications, subscription rendering and statistics access and time windows. [Backend test matrix](../.github/workflows/migration.yml) · [API lint](../.github/workflows/api-ci.yml)
+
+For dashboard changes, run the following in `dashboard/`. The lint check requires zero warnings, and the build includes TypeScript checking.
+
+```sh
+export VITE_BASE_API=/api/
+pnpm lint
+pnpm build --base /dashboard/
+pnpm test --run
+```
+
+In PowerShell, set `$env:VITE_BASE_API = '/api/'` before these commands. [Dashboard CI](../.github/workflows/dashboard-ci.yml)
+
+## Release and rollback
+
+Keep v0.8.1 interchangeable with v0.8.0 on the same database at Alembic head `57eba0a293f2`. Preserve the schema, indexes, stored values, API contracts, Marznode protocol and required configuration. Defer incompatible changes to a separately documented release.
+
+For traffic changes, test new and returning users, usage coefficients, threshold crossings and disabled notifications. Verify Home counters in both sudo and owner scope. Before release, run the candidate against a populated v0.8.0 test database. Switch back to v0.8.0 and verify it can read and increment traffic written by the candidate.
+
+For deployment, follow the project documentation linked from the README and use the migration guide for the panel switch and rollback. [Project README](../README.md#docs) · [Migration guide](migration.md)
+
+## Documentation review
+
+Review `docs/development.md` and `docs/migration.md` for every change and before each release. Update either guide in the same PR when the change affects its contents. Record operator-facing upgrade steps, compatibility changes and rollback details in the migration guide when applicable. For releases, verify the image reference, upstream baseline, Alembic head and rollback instructions against the target revision. Record breaking changes that affect users upgrading from older versions.
+
+Before merging, require the [documentation review check](../.github/workflows/docs-review.yml) to pass on the latest revision and PR description. For each flagged guide, update it or add a separate line to the PR description beginning with `docs/development.md unchanged:` or `docs/migration.md unchanged:`, followed by a specific reason of at least three words. Editing the PR description reruns the check. Review the reasons for accuracy, restore missing or empty guides, and keep the [path rules](../tools/check_docs.py) current when files move or deployment paths change.
+
+## Optional pull request notifications
+
+Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to send pull request numbers and links. Set `TELEGRAM_THREAD_ID` only for a topic. Without the two required secrets, the notification step is skipped.

@@ -1,0 +1,431 @@
+{
+  "name": "اسم",
+  "info": "معلومات",
+  "status": "حالة",
+  "address": "عنوان",
+  "users": "مستخدمون",
+  "nodes": "عقد",
+  "services": "خدمات",
+  "hosts": "مضيفون",
+  "username": "اسم المستخدم",
+  "password": "كلمة المرور",
+  "inbounds": "الواردات",
+  "submit": "إرسال",
+  "login": "تسجيل الدخول",
+  "edit": "تعديل",
+  "actions": "إجراءات",
+  "settings": "إعدادات",
+  "logs": "سجلات",
+  "note": "ملاحظة",
+  "config": "تكوين",
+  "tag": "وسم",
+  "protocol": "بروتوكول",
+  "online": "متصل",
+  "offline": "غير متصل",
+  "not_connected": "غير متصل",
+  "apply": "تطبيق",
+  "open": "فتح",
+  "delete": "حذف",
+  "port": "منفذ",
+  "create": "إنشاء",
+  "path": "مسار",
+  "host": "مضيف",
+  "alpn": "ALPN",
+  "security": "أمان",
+  "user_info": "معلومات المستخدم",
+  "admin_info": "معلومات المدير",
+  "subscription": "اشتراك",
+  "subscription_link": "رابط الاشتراك",
+  "fingerprint": "بصمة",
+  "mux": "مضاعفة",
+  "fragment": "تجزئة",
+  "enable": "تفعيل",
+  "enabled": "مفعّل",
+  "activated": "نشط",
+  "unlimited": "غير محدود",
+  "left": "متبقي",
+  "reached": "تم الوصول",
+  "inactive": "غير نشط",
+  "active": "نشط",
+  "disable": "تعطيل",
+  "close": "إغلاق",
+  "save": "حفظ",
+  "days": "أيام",
+  "home": "الرئيسية",
+  "cancel": "إلغاء",
+  "dark": "داكن",
+  "light": "فاتح",
+  "system": "نظام",
+  "disabled": "معطّل",
+  "advanced-options": "خيارات متقدمة",
+  "language": "لغة",
+  "theme": "ثيم",
+  "pattern": "نمط",
+  "result": "نتيجة",
+  "deselect": "إلغاء التحديد",
+  "view": "عرض",
+  "certificate": "شهادة",
+  "valid": "صالح",
+  "finished": "منتهي",
+  "expired": "منتهي",
+  "change": "تغيير",
+  "admins": "مدراء",
+  "normal": "عادي",
+  "sudo": "مدير متميز",
+  "owner": "مالك",
+  "running": "قيد التشغيل",
+  "down": "متوقف",
+  "weight": "وزن",
+  "page": {
+    "home": {
+      "users-stats": {
+        "desc": "نظرة عامة على حالات المستخدمين"
+      },
+      "total-traffics": {
+        "title": "إجمالي حركة النظام",
+        "desc": "حركة البيانات مجمعة من جميع العقد"
+      }
+    },
+    "settings": {
+      "subscription-settings": {
+        "template-on-acceptance": "قالب عند القبول",
+        "placeholder-remark": "ملاحظة بديلة",
+        "placeholder-if-disabled": "بديل في حال التعطيل",
+        "shuffle-configs": "خلط التكوينات",
+        "url-prefix": "بادئة عنوان URL",
+        "profile-title": "عنوان الملف الشخصي",
+        "support-link": "رابط الدعم",
+        "update-interval": "فترة التحديث",
+        "add-rule": "إضافة قاعدة",
+        "reset-local-changes": "إعادة تعيين التغييرات",
+        "title": "اشتراك",
+        "description": "إدارة وتخصيص إعدادات الاشتراك بقواعد قابلة للتعديل وخيارات التحديث.",
+        "subscription-title": "قواعد الاشتراك",
+        "subscription-desc": "أضف قواعد اشتراكك حسب الأولوية.",
+        "alert": {
+          "title": "لا توجد قواعد",
+          "desc": "لم يتم تحديد قواعد للاشتراك"
+        }
+      },
+      "certificate": {
+        "copy": "نسخ الشهادة",
+        "error": "الشهادة غير متاحة",
+        "copied": "تم نسخ الشهادة"
+      }
+    },
+    "login": {
+      "username": {
+        "error": {
+          "isRequired": "اسم المستخدم مطلوب"
+        }
+      },
+      "password": {
+        "error": {
+          "is-required": "كلمة المرور مطلوبة"
+        }
+      }
+    },
+    "nodes": {
+      "nodes-usage-widget": {
+        "title": "استخدام حركة العقدة",
+        "desc": "إجمالي استخدام حركة البيانات على هذه العقدة"
+      },
+      "settings": {
+        "no-backend-alert": {
+          "title": "لم يتم تكوين خلفية لهذه العقدة",
+          "desc": "يرجى اتخاذ الإجراءات اللازمة وتكوين خلفية لهذه العقدة."
+        },
+        "title": "إعدادات العقد",
+        "detail": "تفاصيل",
+        "log-container": {
+          "title": "سجلات اكسري"
+        }
+      },
+      "dialogs": {
+        "creation": {
+          "title": "إضافة عقدة"
+        },
+        "deletion": {
+          "title": "إزالة عقدة"
+        },
+        "edition": {
+          "title": "تعديل عقدة"
+        }
+      },
+      "usage_coefficient": "معامل الاستهلاك",
+      "connection_backend": "خلفية الاتصال",
+      "connection_backend_desc": "تُستخدم للاتصال عن بُعد",
+      "certificate-alert": {
+        "title": "تكوين شهادة العقد",
+        "desc": "إذا كنت تهدف إلى تكوين شهادة العقد، تحقق من صفحة الإعدادات.",
+        "click": "انقر هنا"
+      }
+    },
+    "services": {
+      "settings": {
+        "title": "إعدادات الخدمة",
+        "detail": "تفاصيل"
+      },
+      "dialogs": {
+        "creation": {
+          "title": "إنشاء خدمة"
+        },
+        "deletion": {
+          "title": "إزالة خدمة"
+        },
+        "edition": {
+          "title": "تعديل خدمة"
+        }
+      }
+    },
+    "users": {
+      "created_at": "تاريخ الإنشاء",
+      "no_use": "غير مستخدم",
+      "data_limit_reached": "تم الوصول إلى حد البيانات",
+      "sub_updated_at": "آخر تحديث للاشتراك",
+      "sub_last_user_agent": "آخر وكيل مستخدم",
+      "traffic_reset_at": "آخر إعادة تعيين لحركة البيانات",
+      "lifetime_used_traffic": "حركة البيانات المستخدمة مدى الحياة",
+      "note-placeholder": "معلومات إضافية عن المستخدم",
+      "data_limit": "حد البيانات",
+      "traffic": "حركة البيانات",
+      "used_traffic": "حركة البيانات المستخدمة",
+      "data_limit_reset_strategy": "فترة إعادة تعيين البيانات",
+      "online_at": "آخر استخدام",
+      "expire_date": "تاريخ الانتهاء",
+      "unlimited": "غير محدود",
+      "never": "أبدًا",
+      "limited": "محدود",
+      "data_limit_method": "حد البيانات",
+      "fixed_date": "تاريخ ثابت",
+      "expire_method": "الانتهاء",
+      "on_first_use": "عند الاستخدام الأول",
+      "reset_usage": "إعادة تعيين الاستخدام",
+      "revoke_subscription": "إلغاء الاشتراك",
+      "usage_duration": "مدة الاستخدام",
+      "activation_deadline": "موعد التفعيل",
+      "nodes-usage": "استخدام العقد",
+      "settings": {
+        "nodes-usage": {
+          "last-days": "آخر {{count}} أيام",
+          "last-months": "آخر {{count}} أشهر",
+          "last-hours": "آخر {{count}} ساعات",
+          "title": "استخدام عقد المستخدم",
+          "desc": "مقدار استخدام المستخدم على كل عقدة خلال الوقت."
+        },
+        "subscription_link": {
+          "copied": "تم نسخ رابط الاشتراك",
+          "copy": "رابط الاشتراك",
+          "error": "غير قادر على نسخ رابط الاشتراك"
+        }
+      },
+      "services-alert": {
+        "title": "لم يتم العثور على خدمة",
+        "desc": "تأكد من إنشاء خدمات لتمكين المستخدمين من الاتصال بالواردات.",
+        "click": "انقر هنا"
+      },
+      "dialogs": {
+        "edition": {
+          "title": "تعديل المستخدم"
+        },
+        "creation": {
+          "titles": "إنشاء المستخدم"
+        },
+        "deletion": {
+          "title": "إزالة المستخدم"
+        },
+        "mutation": {
+          "note": {
+            "desc": "اترك ملاحظة عن المستخدم"
+          }
+        }
+      }
+    },
+    "admins": {
+      "disable_users": "تعطيل المستخدمين",
+      "enable_users": "تفعيل المستخدمين",
+      "permission": "إذن",
+      "dialogs": {
+        "creation": {
+          "title": "إنشاء مدير"
+        },
+        "edition": {
+          "title": "تعديل مدير"
+        },
+        "deletion": {
+          "title": "حذف مدير"
+        }
+      },
+      "modify-users-access": "تعديل وصول المستخدمين",
+      "subscription-url-prefix": "بادئة عنوان URL للاشتراك",
+      "sudo-privilage": "امتيازات المدير المتميز",
+      "all-services-access": "الوصول إلى جميع الخدمات",
+      "users-data-usage": "استخدام بيانات المستخدمين"
+    },
+    "hosts": {
+      "xmux-settings": "إعدادات اكسموكس",
+      "split-http-settings": "إعدادات HTTP المقسمة",
+      "no-grpc-header": "بدون رأس GRPC",
+      "early-data": "البيانات المبكرة",
+      "http_headers": "رؤوس HTTP",
+      "no-http-headers": "بدون رؤوس HTTP",
+      "mux-settings": "إعدادات المضاعفة",
+      "dns-servers": "خوادم DNS",
+      "obfuscation-password": "كلمة مرور التشويش",
+      "server-public-key": "مفتاح الخادم العام",
+      "tls-config": "تكوين TLS",
+      "network-settings": "إعدادات الشبكة",
+      "security-settings": "إعدادات الأمان",
+      "allowed-ips": "عناوين IP المسموح بها",
+      "allowed-ips-placeholder": "127.0.0.1,...",
+      "camouflage-settings": "إعدادات التمويه",
+      "fragment": {
+        "interval": "الفاصل الزمني",
+        "length": "الطول",
+        "packets": "الحزم",
+        "length-error": "الطول لا يمكن أن يتجاوز 32 حرفًا ويجب أن يكون على شكل رقم-رقم",
+        "interval-error": "الفاصل الزمني لا يمكن أن يتجاوز 32 حرفًا ويجب أن يكون على شكل رقم-رقم",
+        "packets-error": "الحزم لا يمكن أن تتجاوز 32 حرفًا ويجب أن تكون على شكل رقم-رقم أو تكون tlshello"
+      },
+      "noise": {
+        "interval": "الفاصل الزمني",
+        "length": "الطول",
+        "packets": "الحزم",
+        "length-error": "الطول لا يمكن أن يتجاوز 32 حرفًا ويجب أن يكون على شكل رقم-رقم",
+        "interval-error": "الفاصل الزمني لا يمكن أن يتجاوز 32 حرفًا ويجب أن يكون على شكل رقم-رقم",
+        "packets-error": "الحزم لا يمكن أن تتجاوز 32 حرفًا ويجب أن تكون على شكل رقم-رقم أو تكون tlshello"
+      },
+      "popover-guide": {
+        "title": "باستخدام هذا الإعداد، يمكنك تعيين عنوان محدد لكل وارد.",
+        "desc": "استخدم هذه المتغيرات لجعلها ديناميكية",
+        "username": "اسم المستخدم للمستخدم",
+        "dataUsage": "الاستخدام الحالي للمستخدم",
+        "remainingData": "البيانات المتبقية للمستخدم",
+        "dataLimit": "حد البيانات للمستخدم",
+        "remainingDays": "الأيام المتبقية للمستخدم",
+        "expireDate": "تاريخ انتهاء الصلاحية للمستخدم",
+        "jalaliExpireDate": "تاريخ انتهاء الصلاحية للمستخدم في التقويم الهجري",
+        "remainingTime": "الوقت المتبقي للمستخدم",
+        "statusEmoji": "حالة المستخدم كرمز تعبيري (✅,⌛,🪫,❌,🔌)",
+        "proxyProtocol": "بروتوكول الوكيل (مثل VMess)",
+        "proxyMethod": "طريقة نقل الوكيل (مثل ws)",
+        "currentServer": "عنوان IP لخادم مرزنشين",
+        "security": "طبقة الأمان",
+        "host": "المضيف المطلوب",
+        "port": "المنفذ",
+        "path": "المسار",
+        "sni": "SNI",
+        "advancedOptions": "خيارات متقدمة",
+        "addHost": "إضافة مضيف",
+        "savedSuccess": "تم حفظ المضيف بنجاح",
+        "loading": "جارٍ التحميل...",
+        "apply": "تطبيق",
+        "port.info": "افتراضيًا، يتم الإعلان عن منفذ الوارد للمستخدم. يمكنك تعيين منفذ مخصص في حال قام هذا المضيف بإعادة توجيه حركة البيانات من منفذ آخر إلى الوارد الخاص بك. على سبيل المثال، قد يعيد الخادم توجيه حركة البيانات من المنفذ 8443 إلى المنفذ الافتراضي لخادم الوارد الخاص بك.",
+        "path.info": "تعيين مسار لمستخدمي المضيف، مفيد خلف وكيل عكسي.",
+        "sni.info": "افتراضيًا، يستخدم المضيف SNI من الوارد. يمكنك تعيين SNI مخصص في حال كان هذا المضيف خادمًا له SNI مختلف. على سبيل المثال، قد يتلقى الخادم حركة بيانات بشهادة SSL مختلفة، ويقوم بإنهاء SSL وإعادة توجيهها إلى خادم الوارد الخاص بك.",
+        "host.info": "افتراضيًا، إذا تم تعيين مضيف طلب في تكوين Xray، يتم استخدام هذا المضيف. ومع ذلك، يمكنك تعيين مضيف طلب مخصص هنا إذا لزم الأمر.",
+        "security.info": "إذا كان خادم الوسيط لهذا المضيف يستخدم طبقة أمان مختلفة عن الافتراضية للوارد، يمكنك تعيين طبقة أمان مخصصة هنا.",
+        "alpn": "ALPN",
+        "fingerprint": "بصمة",
+        "host.multiHost": "لتعيين عناوين متعددة، افصل بينها بـ <badge>,</badge> يتم اختيار عنوان بشكل عشوائي في كل مرة.",
+        "host.wildcard": "استخدم <badge>*</badge> لتوليد سلسلة عشوائية (يعمل لأسماء النطاقات الشاملة)"
+      },
+      "mux": {
+        "title": "مضاعفة الاتصال",
+        "desc": "مدعوم حاليًا بواسطة v2rayng أثناء استخدام تكوين مخصص"
+      },
+      "no-inbound-selection-alert": {
+        "title": "لم يتم تحديد وارد",
+        "desc": "يجب تحديد وارد لإضافة مضيف."
+      },
+      "settings": {
+        "title": "إعدادات المضيف"
+      },
+      "allowinsecure": "السماح بالاتصال غير الآمن",
+      "dialogs": {
+        "edition": {
+          "title": "تعديل المضيف"
+        },
+        "creation": {
+          "title": "إضافة مضيف"
+        },
+        "deletion": {
+          "title": "إزالة المضيف"
+        },
+        "mutation": {
+          "allowinsecure": {
+            "alert": "بسبب مخاوف الأمان، لا يُنصح بتفعيل السماح بالاتصال غير الآمن"
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "delete": {
+      "error": "فشل في إزالة {{name}}",
+      "success": {
+        "title": "تم إزالة {{name}} بنجاح",
+        "desc": ""
+      }
+    },
+    "create": {
+      "error": "فشل في إنشاء {{name}}",
+      "success": {
+        "title": "تم إنشاء {{name}} بنجاح",
+        "desc": ""
+      }
+    },
+    "update": {
+      "error": "فشل في تحديث {{name}}",
+      "success": {
+        "title": "تم تحديث {{name}} بنجاح",
+        "desc": ""
+      }
+    },
+    "user_revoke": {
+      "error": "فشل في إلغاء اشتراك {{name}}",
+      "success": {
+        "title": "تم إنشاء {{name}} بنجاح",
+        "desc": ""
+      }
+    },
+    "user_reset": {
+      "error": "فشل في إعادة تعيين استخدام بيانات {{name}}",
+      "success": {
+        "title": "تم إعادة تعيين استخدام بيانات {{name}} بنجاح",
+        "desc": ""
+      }
+    },
+    "user_status": {
+      "error": "فشل في تبديل حالة تفعيل {{name}}",
+      "success": {
+        "title": "تم تحديث حالة تفعيل {{name}} بنجاح",
+        "desc": ""
+      }
+    }
+  },
+  "delete-confirmation": {
+    "title": "هل أنت متأكد من هذا؟",
+    "desc": "هذا الإجراء لا يمكن التراجع عنه."
+  },
+  "table": {
+    "no-result-found": "لم يتم العثور على نتائج.",
+    "row-per-page": "صفوف لكل صفحة",
+    "no-result": "لا توجد نتيجة",
+    "selected": "محدد",
+    "toggle-column": "تبديل الأعمدة",
+    "filter-placeholder": "تصفية {{name}}"
+  },
+  "statuses": {
+    "active": "نشط",
+    "connected": "متصل",
+    "healthy": "سليم",
+    "disabled": "معطل",
+    "expired": "منتهي",
+    "on_hold": "في الانتظار",
+    "connecting": "جارٍ الاتصال",
+    "unhealthy": "غير سليم",
+    "limited": "محدود",
+    "error": "خطأ"
+  }
+}

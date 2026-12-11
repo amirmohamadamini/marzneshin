@@ -1,0 +1,33 @@
+name: Run Script on Locale Files
+
+on:
+  push:
+    branches:
+      - '*'
+  pull_request:
+
+jobs:
+  run-script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Check locale files
+        shell: bash
+        run: |
+          english=dashboard/public/locales/en.json
+          if [[ ! -f "$english" ]]; then
+            echo "::error file=$english::English locale is missing."
+            exit 1
+          fi
+
+          status=0
+          for locale in dashboard/public/locales/*.json; do
+            if [[ "$locale" == "$english" ]]; then
+              bash tools/check_translations.sh "$locale" || status=1
+            else
+              bash tools/check_translations.sh --warn-only "$locale" || status=1
+            fi
+          done
+          exit "$status"

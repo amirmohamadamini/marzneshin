@@ -1,0 +1,102 @@
+from fastapi import APIRouter, HTTPException
+
+from app.db import crud
+from app.db.models import Admin as DBAdmin, Settings
+from app.db.models import Node
+from app.dependencies import (
+    DBDep,
+    AdminDep,
+    SudoAdminDep,
+    EndDateDep,
+    StartDateDep,
+)
+from app.models.node import NodeStatus
+from app.models.settings import SubscriptionSettings, TelegramSettings
+from app.models.system import (
+    UsersStats,
+    NodesStats,
+    AdminsStats,
+    OverviewDays,
+    SystemStatsOverview,
+    TrafficUsageSeries,
+)
+
+router = APIRouter(tags=["System"], prefix="/system")
+
+
+@router.get("/settings/subscription", response_model=SubscriptionSettings)
+def get_subscription_settings(db: DBDep, admin: SudoAdminDep):
+    return db.query(Settings.subscription).first()[0]
+
+
+@router.put("/settings/subscription", response_model=SubscriptionSettings)
+def update_subscription_settings(
+    db: DBDep, modifications: SubscriptionSettings, admin: SudoAdminDep
+):
+    settings = db.query(Settings).first()
+    settings.subscription = modifications.model_dump(mode="json")
+    db.commit()
+    return settings.subscription
+
+
+@router.get("/settings/telegram", response_model=TelegramSettings | None)
+def get_telegram_settings(db: DBDep, admin: SudoAdminDep):
+    return db.query(Settings.telegram).first().telegram
+
+
+@router.put("/settings/telegram", response_model=TelegramSettings | None)
+def update_telegram_settings(
+    db: DBDep, new_telegram: TelegramSettings | None, admin: SudoAdminDep
+):
+    settings = db.query(Settings.telegram).first()
+    settings.telegram = new_telegram
+    db.commit()
+    return settings.telegram
+
+
+@router.get("/stats/admins", response_model=AdminsStats)
+def get_admins_stats(db: DBDep, admin: SudoAdminDep):
+    return AdminsStats(total=db.query(DBAdmin).count())
+
+
+@router.get("/stats/nodes", response_model=NodesStats)
+def get_nodes_stats(db: DBDep, admin: SudoAdminDep):
+    return NodesStats(
+        total=db.query(Node).count(),
+        healthy=db.query(Node)
+        .filter(Node.status == NodeStatus.healthy)
+        .count(),
+        unhealthy=db.query(Node)
+        .filter(Node.status == NodeStatus.unhealthy)
+        .count(),
+    )
+
+
+@router.get("/stats/traffic", response_model=TrafficUsageSeries)
+def get_total_traffic_stats(
+    db: DBDep, admin: AdminDep, start_date: StartDateDep, end_date: EndDateDep
+):
+    return crud.get_total_usages(db, admin, start_date, end_date)
+
+
+@router.get("/stats/overview", response_model=SystemStatsOverview)
+def get_stats_overview(
+    db: DBDep,
+    admin: AdminDep,
+    days: OverviewDays = OverviewDays.WEEK,
+    admin_id: int | None = None,
+):
+    if not admin.is_sudo:
+        if admin.id is None or admin_id not in (None, admin.id):
+            raise HTTPException(status_code=403, detail="Access Denied")
+        admin_id = admin.id
+
+    overview = crud.get_stats_overview(db, days, admin.is_sudo, admin_id)
+    if overview is None:
+        raise HTTPException(status_code=404, detail="Admin not found")
+    return overview
+
+
+@router.get("/stats/users", response_model=UsersStats)
+def get_users_stats(db: DBDep, admin: AdminDep):
+    return crud.get_users_stats(db, admin.is_sudo, admin.id)

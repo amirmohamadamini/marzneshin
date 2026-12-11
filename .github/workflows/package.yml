@@ -1,0 +1,154 @@
+name: Package
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      build-target:
+        description: 'Build Target (Release Type)'
+        type: choice
+        required: true
+        options:
+          - nightly
+        default: "nightly"
+      git-ref:
+        description: "Release Git Ref (Which branch or tag to build?)"
+        required: true
+        default: "master"
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: write # nightly release
+  packages: write # push to ghcr.io
+
+jobs:
+  build-docker-image:
+    runs-on: ubuntu-latest
+    env:
+      VITE_BASE_API: /api/
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.git-ref }}
+          # Keep the write token out of .git/config (and the image) while
+          # dependency scripts run.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        name: Install pnpm
+        with:
+          version: 9
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+
+      - name: Install dependencies
+        run: pnpm install
+        working-directory: ./dashboard/
+
+      - name: Build Dashboard
+        env:
+          VITE_LATEST_APP_VERSION: ${{ inputs.git-ref || github.ref_name }}
+        run: npm run build --if-present -- --outDir 'dist' --assetsDir 'static'
+        working-directory: ./dashboard/
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Set image repository
+        id: image
+        shell: bash
+        run: printf 'repository=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        if: ${{ github.event_name == 'push' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,version=2
+          cache-to: type=gha,version=2,mode=min,ignore-error=true
+          push: true
+          tags: |
+            ${{ steps.image.outputs.repository }}:latest
+            ${{ steps.image.outputs.repository }}:${{ github.ref_name }}
+
+      - name: Nightly build and push for docker
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.build-target == 'nightly'}}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,version=2
+          cache-to: type=gha,version=2,mode=min,ignore-error=true
+          push: true
+          tags: |
+            ${{ steps.image.outputs.repository }}:nightly
+
+      - name: Update Nightly Release
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.build-target == 'nightly'}}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES: |
+            This is a nightly release of Marzneshin.
+            It's unstable compared to the official releases, **use it with caution**!
+        run: |
+          lookup() {
+            local response
+            if response=$(gh api "$1" --jq "$2" 2>&1); then
+              printf '%s\n' "$response"
+            elif [[ "$response" != *'(HTTP 404)'* ]]; then
+              printf '%s\n' "$response" >&2
+              return 1
+            fi
+          }
+
+          target=$(git rev-parse HEAD)
+          title="Marzneshin nightly release $(date -u +%Y%m%d)"
+          repo="repos/$GITHUB_REPOSITORY"
+          tag_api="$repo/git/ref/tags/nightly"
+          release_api="$repo/releases/tags/nightly"
+
+          # Check the ref after a write even if the API reports an error.
+          tag_sha=$(lookup "$tag_api" '.object.sha')
+          if [[ -z "$tag_sha" ]]; then
+            gh api --silent --method POST "$repo/git/refs" -f ref=refs/tags/nightly -f sha="$target" || true
+          elif [[ "$tag_sha" != "$target" ]]; then
+            gh api --silent --method PATCH "$repo/git/refs/tags/nightly" -f sha="$target" -F force=true || true
+          fi
+          if [[ "$(gh api "$tag_api" --jq '.object.sha')" != "$target" ]]; then
+            echo "Nightly tag does not point to the built commit $target" >&2
+            exit 1
+          fi
+
+          # Edit the published release in place and verify its saved metadata.
+          release_id=$(lookup "$release_api" '.id')
+          fields=(-f name="$title" -f body="$RELEASE_NOTES" -F prerelease=true -F draft=false)
+          if [[ -z "$release_id" ]]; then
+            gh api --silent --method POST "$repo/releases" -f tag_name=nightly "${fields[@]}" || true
+          else
+            gh api --silent --method PATCH "$repo/releases/$release_id" "${fields[@]}" || true
+          fi
+          gh api "$release_api" |
+            jq -er --arg title "$title" --arg notes "$RELEASE_NOTES" '
+              select(.tag_name == "nightly" and .draft == false and .prerelease == true
+                     and .name == $title and .body == $notes) | .html_url
+            '

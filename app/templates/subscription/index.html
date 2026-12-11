@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Subscription</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+        body { margin: 0; background: #101614; color: #edf5f1; }
+        main {
+            box-sizing: border-box;
+            max-width: 36rem;
+            margin: clamp(1rem, 8vh, 5rem) auto;
+            padding: 0 1rem;
+        }
+        article {
+            padding: clamp(1rem, 4vw, 1.75rem);
+            border: 1px solid #34453f;
+            border-radius: 1rem;
+            background: #1a2521;
+        }
+        header, dl div, li, dialog form { display: flex; align-items: center; gap: .5rem; }
+        header, dl div { justify-content: space-between; }
+        header { flex-wrap: wrap; }
+        h1, h2, p, dl, dd, ul { margin: 0; }
+        h1 { font-size: 1.5rem; letter-spacing: -.025em; }
+        h2 { font-size: 1rem; }
+        .username { margin-top: .25rem; overflow-wrap: anywhere; }
+        .username, dt, .muted { color: #aabdb5; font-size: .875rem; }
+        header > div { min-width: 0; }
+        .status {
+            padding: .25rem .6rem;
+            border-radius: 1rem;
+            background: #35433d;
+            font-size: .8125rem;
+        }
+        .active { background: #203e32; color: #a4e7c7; }
+        dl { padding: .75rem 0; margin-top: .75rem; border-top: 1px solid #34453f; }
+        dl div { align-items: baseline; padding: .25rem 0; }
+        dd { text-align: right; font-size: .875rem; }
+        section { padding-top: .875rem; border-top: 1px solid #34453f; }
+        ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: 0; list-style: none; }
+        section > p, ul { margin-top: .625rem; }
+        input, button {
+            box-sizing: border-box;
+            min-height: 2.5rem;
+            border: 1px solid #50675d;
+            border-radius: .5rem;
+            font: inherit;
+            font-size: .875rem;
+        }
+        input {
+            flex: 1;
+            min-width: 0;
+            padding: .5rem .625rem;
+            background: #101614;
+            color: inherit;
+        }
+        button { padding: .375rem .625rem; background: #1a2521; color: inherit; cursor: pointer; }
+        .copy-button { min-width: 4.25rem; background: #a4e7c7; border-color: #a4e7c7; color: #11291e; }
+        :focus-visible { outline: 2px solid #a4e7c7; outline-offset: 2px; }
+        dialog { max-width: calc(100vw - 3rem); border: 1px solid #50675d; border-radius: .75rem; background: #1a2521; color: inherit; }
+        dialog::backdrop { background: #080d0bd9; }
+        dialog form { justify-content: space-between; margin-bottom: .75rem; }
+        #qr-code { box-sizing: border-box; width: fit-content; max-width: 100%; margin: auto; padding: 1rem; background: #fff; }
+        #qr-code img, #qr-code canvas { max-width: 100%; height: auto; }
+    </style>
+</head>
+<body>
+<main>
+    <article>
+        <header>
+            <div>
+                <h1>Subscription</h1>
+                <p class="username">{{ user.username }}</p>
+            </div>
+            <span class="status{% if user.is_active %} active{% endif %}">{{ "Active" if user.is_active else "Inactive" }}</span>
+        </header>
+
+        <dl>
+            <div>
+                <dt>Data used</dt>
+                <dd>
+                    {{ user.used_traffic | bytesformat }} / {{ user.data_limit | bytesformat if user.data_limit else "Unlimited" }}
+                    {% if user.data_limit_reset_strategy != "no_reset" %}
+                    <br><span class="muted">Resets every {{ user.data_limit_reset_strategy.value }}</span>
+                    {% endif %}
+                </dd>
+            </div>
+            <div>
+                <dt>Expires</dt>
+                <dd>
+                    {% if user.expire_strategy == "never" %}
+                        Never
+                    {% elif user.expire_strategy == "start_on_first_use" %}
+                        {{ user.usage_duration // 86400 }} days after first use
+                    {% else %}
+                        {{ user.expire_date | datetime }}
+                        {% set remaining_days = (user.expire_date - now()).days %}
+                        <br><span class="muted">{{ remaining_days }} days remaining</span>
+                    {% endif %}
+                </dd>
+            </div>
+        </dl>
+
+        {% if user.is_active %}
+        <section aria-labelledby="links-heading">
+            <h2 id="links-heading">Links</h2>
+            {% if links %}
+            <ul>
+                {% for link in links %}
+                <li>
+                    <input type="text" aria-label="Subscription link {{ loop.index }}" value="{{ link }}" readonly>
+                    <button class="copy-button" type="button" aria-live="polite">Copy</button>
+                    <button class="qr-button" type="button" aria-label="QR code for link {{ loop.index }}">QR</button>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="muted">No links available.</p>
+            {% endif %}
+        </section>
+        {% endif %}
+    </article>
+</main>
+
+{% if user.is_active and links %}
+<dialog id="qr-dialog" aria-labelledby="qr-title">
+    <form method="dialog">
+        <h2 id="qr-title">Subscription QR code</h2>
+        <button type="submit">Close</button>
+    </form>
+    <div id="qr-code"></div>
+</dialog>
+<script>{% include "subscription/qrcode.min.js" %}</script>
+<script>
+    const qrDialog = document.getElementById('qr-dialog');
+    const qrCode = document.getElementById('qr-code');
+
+    for (const row of document.querySelectorAll('li')) {
+        const input = row.querySelector('input');
+        const copyButton = row.querySelector('.copy-button');
+        const qrButton = row.querySelector('.qr-button');
+        let copyFeedback;
+
+        copyButton.addEventListener('click', async () => {
+            let copied = false;
+            try {
+                await navigator.clipboard.writeText(input.value);
+                copied = true;
+            } catch {
+                input.select();
+                copied = document.execCommand('copy');
+                if (copied) copyButton.focus();
+            }
+            copyButton.textContent = copied ? 'Copied' : 'Retry';
+            clearTimeout(copyFeedback);
+            copyFeedback = setTimeout(() => { copyButton.textContent = 'Copy'; }, 1500);
+        });
+
+        qrButton.addEventListener('click', () => {
+            qrCode.replaceChildren();
+            new QRCode(qrCode, { text: input.value, width: 224, height: 224 });
+            qrDialog.showModal();
+        });
+    }
+</script>
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,120 @@
+# Move from upstream Marzneshin to this fork
+
+For an existing [Marzneshin](https://github.com/marzneshin/marzneshin) installation, **keep the database, configuration, and Marznode services. Change only the panel image.** Schedule a short panel outage. Do not run `install`, `uninstall`, or a full-stack `update` during the switch.
+
+These steps use Linux, Bash and Docker Compose v2 with the upstream installer's default project. For a custom deployment, use your original project name, Compose files, environment and mounts throughout. If you run from source, follow the compatibility and backup checks below and rehearse the switch on an isolated copy before changing production.
+
+## Check compatibility first
+
+| Check | What to expect in v0.8.0 |
+| --- | --- |
+| Database | Upstream [v0.7.4](https://github.com/marzneshin/marzneshin/tree/v0.7.4) and [d3b25e2](https://github.com/marzneshin/marzneshin/commit/d3b25e23c4977c63eacc6aca591e0cdf0c2bcd68) share the fork's migration history and Alembic head `57eba0a293f2`. No data conversion is needed at this revision. |
+| Protocols | Hysteria2, TUIC, ShadowTLS and WireGuard rows can still load, but subscriptions omit affected hosts and entire chains containing them. The `/sub/{username}/{key}/wireguard` endpoint is gone. Move affected users to VMess, VLESS, Trojan, Shadowsocks or Shadowsocks 2022 inbounds supported by their clients before switching. |
+| Clients | The sing-box subscription format still works with supported Xray inbounds. Preserve your public hostname, reverse proxy, subscription prefix and keys so existing links continue to work. |
+| Templates | Custom templates take precedence over the bundled page. HTML now autoescapes by default. Check custom links, copy buttons and QR codes. The built-in panel and subscription page serve assets locally. Custom templates may still load external resources. |
+
+### 1. Identify the running panel
+
+Use the same Bash session for the commands below. Run one step at a time and stop if a command fails. Inspect the active Compose project before stopping anything.
+
+```bash
+cd /etc/opt/marzneshin
+dc() { sudo docker compose -p marzneshin -f /etc/opt/marzneshin/docker-compose.yml "$@"; }
+dc ps
+panel=$(dc ps -q marzneshin)
+sudo docker inspect --format '{{.Config.Image}} {{.Image}}' "$panel"
+sudo docker inspect --format '{{range .Mounts}}{{println .Destination "←" .Source}}{{end}}' "$panel"
+dc exec -T marzneshin alembic current
+```
+
+Stop here if the panel is missing, the revision is unknown or newer, or you cannot identify the live database. For an older revision, rehearse the upgrade and restore on a copy first. The image runs `alembic upgrade head` automatically on startup. Never force a revision with `alembic stamp` to bypass a mismatch.
+
+Check `SQLALCHEMY_DATABASE_URL` in the active service environment and `.env` privately. Compose's `environment` can override `env_file`. Do not share credentials or unredacted Compose output.
+
+> **SQLite users:** The [upstream installer](https://github.com/marzneshin/marzneshin-deploy/blob/master/docker-compose-sqlite.yml) normally sets `sqlite:////var/lib/marzneshin/db.sqlite3`. Replacing the whole Compose file with the [repository sample](../docker-compose.yml) can lose this setting. The default relative URL `sqlite:///db.sqlite3` points inside the container at `/app/db.sqlite3`. If the live database is in the container layer, stop the panel, copy the database and any journal/WAL files to persistent storage, then verify the mount and absolute URL **before recreating the container**.
+
+### 2. Pull the fork and save the old image
+
+The published image supports Linux AMD64 and ARM64. Use a GitHub account with package access and enter a classic token with `read:packages` at the password prompt. Use the same Docker user for login and pulls. See [GitHub's registry instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+
+```bash
+sudo docker login ghcr.io
+read -r -p 'Publishing GitHub repository (owner/repository): ' source_repo
+fork="ghcr.io/${source_repo,,}:v0.8.0"
+sudo docker pull "$fork"
+sudo docker image inspect --format '{{index .RepoDigests 0}}' "$fork"
+rollback="marzneshin-local:before-fork-$(date +%Y%m%d%H%M%S)"
+sudo docker image tag "$(sudo docker inspect --format '{{.Image}}' "$panel")" "$rollback"
+echo "$rollback"
+```
+
+Record the rollback tag and the pulled digest outside this shell. Compare the digest with the target release notes. The `v0.8.0` tag has been rebuilt in place. Use the full `ghcr.io/owner/repository@sha256:…` reference from the release for an immutable deployment. If the pull or verification fails, leave the old panel running.
+
+The repository sample reads `MARZNESHIN_IMAGE` and `MARZNODE_IMAGE` from the Compose environment. Set `MARZNODE_IMAGE` to the current node image if you use the sample. If you already use that sample with variable substitution, set `MARZNESHIN_IMAGE` to the full verified panel image reference in the Compose project’s local `.env` file. Existing installed Compose files with a literal image reference need no new variable. Keep the existing file when upgrading.
+
+### 3. Stop writes and back up
+
+Pause automatic updates and other panel replicas or writers. The following commands assume the default directories. Record current user counts, traffic totals and node status. Keep a protected copy of the backups off the server.
+
+```bash
+sudo mkdir -p /var/backups &&
+  backup=$(sudo mktemp -d /var/backups/marzneshin-XXXXXXXX) &&
+  echo "$backup" &&
+  sudo cp -a /etc/opt/marzneshin "$backup/config" &&
+  dc stop marzneshin
+```
+
+Record the backup path. If any step fails, stop and resolve it before proceeding.
+
+- **SQLite with the verified default bind mount:** while all writers are stopped, run `sudo cp -a /var/lib/marzneshin "$backup/panel-data"`. This includes the database and its sidecar files. Check the copied database with `sudo sqlite3 -readonly "$backup/panel-data/db.sqlite3" 'PRAGMA integrity_check;'` and expect `ok`.
+- **MySQL, MariaDB or PostgreSQL:** keep the database running and take a consistent logical backup with `mysqldump`, `mariadb-dump` or `pg_dump` using your deployment's database name and credentials. Test restoration into an isolated database. Copying a live database directory such as `/var/lib/marzneshin/mysql` is insufficient.
+- Back up any other mounted templates, certificates, keys, proxy settings and node configuration, including `/var/lib/marznode` if used. Verify the backups can be restored. Do not remove volumes or prune the old image.
+
+### 4. Switch only the panel
+
+Edit the existing `/etc/opt/marzneshin/docker-compose.yml` with `sudoedit`. Under `services.marzneshin`, replace only the `image` line with the verified image reference. Replace `owner/repository` below with the lowercase publishing repository you verified in step 2.
+
+```yaml
+image: ghcr.io/owner/repository:v0.8.0
+```
+
+Keep the original environment, database service, mounts, networking, ports, TLS settings and Marznode image. Validate the file and confirm the resolved panel image before starting it.
+
+```bash
+dc config --quiet && dc config --images marzneshin
+```
+
+The output can also list database images. If the panel entry matches the image you pulled, start the panel and inspect its logs.
+
+```bash
+dc up -d --no-deps --pull never marzneshin
+dc ps
+dc logs --tail 100 marzneshin
+dc exec -T marzneshin alembic current
+```
+
+### 5. Verify before reopening access
+
+- Confirm the panel stays up with no migration errors and reports the expected database revision. If it looks like a fresh install, **stop it immediately** and check the database path and mounts. Do not create a replacement admin.
+- Sign in with an existing admin. Compare users, traffic, expiry dates, services, hosts and node health with your pre-migration records.
+- Open an existing subscription in a browser and refresh it in a real client. Check the expected hosts and chains, copy and QR controls, and custom templates. Keep subscription URLs private.
+- Check the Xray editor and logs without saving changes. Confirm monitoring and notifications work, then resume normal traffic and updates.
+
+## Roll back
+
+1. Run `dc stop marzneshin` and pause other writers. Preserve the failed state and any new writes before restoring anything.
+2. Restore the original Compose file with `sudo cp -a "$backup/config/docker-compose.yml" /etc/opt/marzneshin/docker-compose.yml` and restore any changed settings from the backup. Set only the panel image to the **recorded local rollback tag**. Verify that it still exists with `sudo docker image inspect "$rollback" --format '{{.Id}}'`.
+3. If the schema and stored data remain compatible and healthy, reuse the current database. If the upgrade changed the schema or damaged data, restore the verified pre-migration backup into separate storage and point the old panel there. Reconcile later writes before reopening access. Never start the older application against an incompatible schema.
+4. Run `dc config --quiet`, then `dc up -d --no-deps --pull never marzneshin`. Repeat the checks above. Keep the backup until users and subscriptions are confirmed working.
+
+## Returning to v0.8.0 from the v0.8.1 development build
+
+The Statistics page and traffic optimizations use existing records. No schema or index changes, new required settings or Marznode upgrades are needed. Both versions use Alembic head `57eba0a293f2`. Keep your working v0.8.0 image pinned locally and take the backup described above before switching.
+
+To return, stop the candidate and pause other writers. Confirm the revision and database integrity, then follow the rollback steps above with your saved v0.8.0 panel image and the **current healthy database**. Do not run an Alembic downgrade or restore an older snapshot over newer traffic. Compare user totals, hourly usage and notification settings after restart. The Statistics page is unavailable on v0.8.0.
+
+After switching panel versions, reload open dashboard tabs so they use the matching JavaScript bundle. Start at Home if a saved Statistics link no longer opens. Sign in with an existing admin and verify that the Users table and available menus match that account’s permissions.
+
+## Future updates
+
+Changing the image leaves the upstream management script installed. Review any automatic updater before re-enabling it. Use the same panel-only pull and recreate procedure for later releases, checking the release notes under **Releases** in this repository and this guide first. A digest pin must be changed explicitly. Do not use the installer to upgrade an existing deployment.

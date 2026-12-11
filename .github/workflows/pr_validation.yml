@@ -1,0 +1,37 @@
+name: Validate Pull Request
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional_commit:
+    name: Conventional Commit Title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          requireScope: true
+          types: |
+            build
+            chore
+            ci
+            docs
+            feat
+            improve
+            fix
+            merge
+            perf
+            refactor
+            refact
+            revert
+            style
+            test
+            wip
+          ignoreLabels: |
+            autorelease: pending
