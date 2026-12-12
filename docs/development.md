@@ -163,7 +163,7 @@ The Security checks workflow runs on pull requests to master, pushes to master a
 
 Grype checks repository manifests and locally built Linux AMD64 and ARM64 images on native runners. These jobs do not publish images or receive registry credentials. Failed scans, missing reports and failed non-root startup checks fail CI. Advisory counts are informational. Review high and critical matches in the run summaries and the seven-day report artifacts. A successful scan indicates completion, not a clean dependency inventory.
 
-The panel images use Python 3.12 on Alpine. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Keep pnpm 9 and the committed dashboard lockfile together. The formatter skips six historical migration files to keep their released contents intact.
+The panel images use Python 3.12 on Wolfi. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Keep pnpm 9 and the committed dashboard lockfile together. The formatter skips six historical migration files to keep their released contents intact.
 
 To reproduce the non-root startup test with Docker Compose on a local Docker socket, build the dashboard, then run:
 

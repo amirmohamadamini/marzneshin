@@ -1,8 +1,11 @@
-FROM python:3.12-alpine3.25
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
 
 ENV PYTHONUNBUFFERED=1
 
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+    && apk add --no-cache python-3.12 py3.12-pip tzdata sqlite-libs \
+    && python3.12 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 

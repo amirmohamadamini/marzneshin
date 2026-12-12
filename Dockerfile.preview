@@ -8,11 +8,14 @@ RUN apk add --no-cache make git && npm install -g pnpm@9
 
 RUN make dashboard-deps && make dashboard-build
 
-FROM python:3.12-alpine3.25 AS run-backend
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b AS run-backend
 
 ENV PYTHONUNBUFFERED=1
 
-RUN apk upgrade --no-cache && apk add --no-cache make
+RUN apk upgrade --no-cache \
+    && apk add --no-cache python-3.12 py3.12-pip tzdata sqlite-libs make \
+    && python3.12 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
