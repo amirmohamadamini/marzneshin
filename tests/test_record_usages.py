@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db.models import Node, NodeUsage, NodeUserUsage, User
@@ -209,3 +210,169 @@ def test_usage_threshold_batches_queries_and_records_traffic_once(
             user.id: (user.used_traffic, user.lifetime_used_traffic)
             for user in db.scalars(select(User)).unique()
         } == {uid: (starting_traffic.get(uid, 0) + 2, 102) for uid in user_ids}
+
+
+@pytest.mark.parametrize("failure", ["transient", "persistent", "commit"])
+def test_usage_write_failures(recorder_db, monkeypatch, failure):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        db.add(
+            User(
+                id=1,
+                username="sample",
+                key="sample-key",
+                used_traffic=79,
+                lifetime_used_traffic=100,
+                data_limit=100,
+            )
+        )
+        db.commit()
+
+    node = make_node(2, [(1, 3)])
+    monkeypatch.setattr(record_usages.marznode, "nodes", {11: node})
+    monkeypatch.setattr(threshold, "get_notification_manager", object)
+    notify = AsyncMock()
+    monkeypatch.setattr(threshold, "notify", notify)
+    attempts = 0
+
+    if failure == "commit":
+        commit = engine.dialect.do_commit
+
+        def lose_reply(connection):
+            nonlocal attempts
+            attempts += 1
+            commit(connection)
+            raise sqlite3.OperationalError("commit reply lost")
+
+        monkeypatch.setattr(engine.dialect, "do_commit", lose_reply)
+    else:
+
+        @event.listens_for(engine, "after_cursor_execute")
+        def fail_write(conn, cursor, statement, params, context, many):
+            nonlocal attempts
+            if statement.startswith("UPDATE node_user_usages "):
+                attempts += 1
+                if attempts == 1 or failure == "persistent":
+                    raise OperationalError(
+                        statement,
+                        params,
+                        sqlite3.OperationalError("database is locked"),
+                    )
+
+    async def record():
+        if failure == "transient":
+            await record_usages.record_user_usages()
+        else:
+            with pytest.raises(OperationalError):
+                await record_usages.record_user_usages()
+        await asyncio.sleep(0)
+
+    asyncio.run(record())
+    node.fetch_users_stats.assert_awaited_once()
+    assert attempts == (1 if failure == "commit" else 2)
+    assert notify.await_count == (1 if failure == "transient" else 0)
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        saved = failure != "persistent"
+        assert user.used_traffic == (85 if saved else 79)
+        assert user.lifetime_used_traffic == (106 if saved else 100)
+        assert db.scalars(select(NodeUsage.downlink)).all() == (
+            [3] if saved else []
+        )
+        assert db.scalars(select(NodeUserUsage.used_traffic)).all() == (
+            [6] if saved else []
+        )
+
+
+@pytest.mark.parametrize("missing", ["node", "user"])
+def test_missing_record_does_not_discard_other_nodes_traffic(
+    recorder_db, monkeypatch, caplog, missing
+):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        if missing == "user":
+            db.add(Node(id=73, name="second"))
+        db.add(User(id=1, username="sample", key="sample-key", used_traffic=0))
+        db.commit()
+        db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+
+    uid = 2 if missing == "user" else 1
+    nodes = {11: make_node(1, [(1, 3)]), 73: make_node(1, [(uid, 5)])}
+    monkeypatch.setattr(record_usages.marznode, "nodes", nodes)
+    asyncio.run(record_usages.record_user_usages())
+    assert "73" in caplog.text
+    for node in nodes.values():
+        node.fetch_users_stats.assert_awaited_once()
+    with Session(engine) as db:
+        assert db.get(User, 1).used_traffic == 3
+        totals = {
+            row.node_id: row.downlink for row in db.scalars(select(NodeUsage))
+        }
+        assert totals == ({11: 3, 73: 5} if missing == "user" else {11: 3})
+        assert db.scalars(select(NodeUserUsage.used_traffic)).all() == [3]
+
+
+@pytest.mark.parametrize("valid", [True, False], ids=["mixed", "all-missing"])
+def test_missing_users_preserve_node_total_and_valid_usage(
+    recorder_db, monkeypatch, caplog, valid
+):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=73, name="sample"))
+        db.add(
+            User(
+                id=1,
+                username="sample",
+                key="sample-key",
+                used_traffic=7,
+                lifetime_used_traffic=20,
+            )
+        )
+        db.commit()
+        db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+
+    samples = [(1 if valid else 98, 100), (99, 5)]
+    node = make_node(2, samples)
+    monkeypatch.setattr(record_usages.marznode, "nodes", {73: node})
+    asyncio.run(record_usages.record_user_usages())
+
+    node.fetch_users_stats.assert_awaited_once()
+    assert "73" in caplog.text
+    assert "user" in caplog.text.lower()
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        amount = 200 if valid else 0
+        assert user.used_traffic == 7 + amount
+        assert user.lifetime_used_traffic == 20 + amount
+        assert user.online_at == (NOW if valid else None)
+        assert [
+            (row.node_id, row.created_at, row.downlink)
+            for row in db.scalars(select(NodeUsage))
+        ] == [(73, HOUR, 105)]
+        assert [
+            (row.node_id, row.user_id, row.created_at, row.used_traffic)
+            for row in db.scalars(select(NodeUserUsage))
+        ] == ([(73, 1, HOUR, 200)] if valid else [])
+
+
+def test_poll_failure_is_logged_without_details(monkeypatch, caplog):
+    node = make_node(1, [])
+    node.fetch_users_stats.side_effect = ConnectionError("private details")
+    healthy = make_node(1, [])
+    monkeypatch.setattr(
+        record_usages.marznode, "nodes", {73: node, 11: healthy}
+    )
+    asyncio.run(record_usages.record_user_usages())
+    healthy.fetch_users_stats.assert_awaited_once()
+    assert "73" in caplog.text
+    assert "private details" not in caplog.text
+
+
+def test_poll_propagates_cancellation(monkeypatch):
+    node = make_node(1, [])
+    node.fetch_users_stats.side_effect = asyncio.CancelledError
+    monkeypatch.setattr(record_usages.marznode, "nodes", {11: node})
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(record_usages.record_user_usages())

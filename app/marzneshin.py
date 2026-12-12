@@ -28,7 +28,7 @@ from app.config.env import (
 )
 from app.dashboard import DashboardFiles
 from app.templates import render_template
-from . import __version__
+from . import __version__, marznode
 from .routes import api_router
 from .tasks import (
     nodes_startup,
@@ -44,9 +44,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    await nodes_startup()
-    yield
-    scheduler.shutdown()
+    try:
+        await nodes_startup()
+        yield
+    finally:
+        if scheduler.running:
+            scheduler.shutdown()
+        for node_id in list(marznode.nodes):
+            await marznode.operations.remove_node(node_id)
 
 
 app = FastAPI(

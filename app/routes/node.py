@@ -228,7 +228,7 @@ async def alter_node_xray_config(
             ),
             5,
         )
-    except:
+    except Exception:
         raise HTTPException(
             status_code=502, detail="No response from the node."
         )

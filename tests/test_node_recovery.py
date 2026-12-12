@@ -1,0 +1,210 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call, patch
+
+import pytest
+from grpc import ChannelConnectivity, RpcError
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.marznode.base import MarzNodeBase
+from app.marznode.grpcio import MarzNodeGRPCIO
+from app.marznode.grpclib import MarzNodeGRPCLIB
+from app.models.node import NodeStatus
+
+
+def client(transport):
+    node = object.__new__(transport)
+    MarzNodeBase.__init__(node, 17, 1, queue_limit=1)
+    node.set_status = Mock()
+    node._fetch_backends = AsyncMock(return_value=[])
+    node.store_backends = Mock()
+    node.list_users = Mock(return_value=[])
+    node._repopulate_users = AsyncMock()
+    return node
+
+
+@pytest.mark.parametrize("transport", [MarzNodeGRPCIO, MarzNodeGRPCLIB])
+def test_retry_snapshot_without_reconnecting(transport, caplog):
+    async def run():
+        node = client(transport)
+        node._repopulate_users.side_effect = [RpcError("private data"), None]
+        node._stream_user_updates = AsyncMock(side_effect=asyncio.Event().wait)
+        ready = asyncio.Event()
+        sleep = asyncio.sleep
+
+        async def tick(*args):
+            await sleep(0)
+            if node._repopulate_users.await_count == 2:
+                ready.set()
+
+        async def watch(state):
+            ready.set()
+            await asyncio.Event().wait()
+
+        node._channel = SimpleNamespace(
+            get_state=Mock(return_value=ChannelConnectivity.READY),
+            wait_for_state_change=watch,
+            __connect__=AsyncMock(),
+            close=AsyncMock() if transport is MarzNodeGRPCIO else Mock(),
+        )
+        with patch("asyncio.sleep", tick):
+            node._monitor_task = asyncio.create_task(node._monitor_channel())
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=1)
+                await sleep(0)
+                assert node.synced
+                node._stream_user_updates.assert_awaited_once()
+                assert node.set_status.call_args_list == [
+                    call(NodeStatus.unhealthy),
+                    call(NodeStatus.healthy),
+                ]
+            finally:
+                await node.stop()
+            assert node._streaming_task is None
+            assert node._monitor_task.cancelled()
+
+    asyncio.run(run())
+    assert "Node 17 snapshot failed" in caplog.text
+    assert "private data" not in caplog.text
+
+
+@pytest.mark.parametrize("transport", [MarzNodeGRPCIO, MarzNodeGRPCLIB])
+def test_stream_failure_resyncs_once(transport, caplog):
+    async def run():
+        node = client(transport)
+        node._stream_user_updates = AsyncMock(
+            side_effect=OSError("private data")
+        )
+        await node._ensure_stream()
+        await node._streaming_task
+        assert not node.synced
+        node.set_status.assert_called_with(NodeStatus.unhealthy)
+        node._stream_user_updates.side_effect = asyncio.Event().wait
+        await node._ensure_stream()
+        replacement = node._streaming_task
+        await asyncio.sleep(0)
+        await node._ensure_stream()
+        assert node.synced
+        assert node._streaming_task is replacement
+        assert node._repopulate_users.await_count == 2
+        await node._stop_stream()
+        assert replacement.cancelled()
+
+    asyncio.run(run())
+    assert "Node 17 update stream failed" in caplog.text
+    assert "private data" not in caplog.text
+
+
+def test_database_outage_does_not_stop_recovery(caplog):
+    node = client(MarzNodeGRPCIO)
+    node.set_status.side_effect = SQLAlchemyError("private query")
+    node._sync_failed("snapshot", SQLAlchemyError("private query"))
+    assert "status update failed" in caplog.text
+    assert "private query" not in caplog.text
+
+    node.set_status.side_effect = None
+    node._mark_unhealthy()
+    node._mark_unhealthy()
+    node._mark_healthy()
+    node._mark_unhealthy()
+    assert node.set_status.call_args_list == [
+        call(NodeStatus.unhealthy),  # failed write
+        call(NodeStatus.unhealthy),  # retry succeeds
+        call(NodeStatus.healthy),
+        call(NodeStatus.unhealthy),
+    ]
+
+
+@pytest.mark.parametrize("transport", [MarzNodeGRPCIO, MarzNodeGRPCLIB])
+@pytest.mark.parametrize("failure", ["rpc", "snapshot", "cancel"])
+def test_failed_restart_recovers_on_ready_transport(transport, failure):
+    async def run():
+        node = client(transport)
+        watching, retry, recovered = (
+            asyncio.Event(),
+            asyncio.Event(),
+            asyncio.Event(),
+        )
+
+        async def watch(state):
+            watching.set()
+            await asyncio.Event().wait()
+
+        async def tick(delay):
+            watching.set()
+            await retry.wait()
+            retry.clear()
+
+        async def stream():
+            if node._stream_user_updates.await_count == 2:
+                recovered.set()
+            await asyncio.Event().wait()
+
+        node._channel = SimpleNamespace(
+            get_state=Mock(return_value=ChannelConnectivity.READY),
+            wait_for_state_change=watch,
+            __connect__=AsyncMock(),
+            close=AsyncMock() if transport is MarzNodeGRPCIO else Mock(),
+        )
+        node._stream_user_updates = AsyncMock(side_effect=stream)
+        node._stub = SimpleNamespace(RestartBackend=AsyncMock())
+        with patch("asyncio.sleep", tick):
+            node._monitor_task = asyncio.create_task(node._monitor_channel())
+            try:
+                await asyncio.wait_for(watching.wait(), timeout=1)
+                original = node._streaming_task
+                error = (
+                    RpcError if failure != "cancel" else asyncio.CancelledError
+                )
+                if failure == "snapshot":
+                    node._repopulate_users.side_effect = [error(), None]
+                else:
+                    node._stub.RestartBackend.side_effect = error()
+                with pytest.raises(error):
+                    await node.restart_backend("xray", "{}", 1)
+                assert not node.synced
+                node.set_status.assert_called_with(NodeStatus.unhealthy)
+                retry.set()
+                await asyncio.wait_for(recovered.wait(), timeout=1)
+                assert original.cancelled()
+                assert node.synced
+                node.set_status.assert_called_with(NodeStatus.healthy)
+                node._stub.RestartBackend.assert_awaited_once()
+                assert node._repopulate_users.await_count == (
+                    3 if failure == "snapshot" else 2
+                )
+            finally:
+                await node.stop()
+
+    asyncio.run(run())
+
+
+def test_node_config_route_propagates_cancellation(monkeypatch):
+    from app.routes import node as route
+
+    node = SimpleNamespace(
+        restart_backend=AsyncMock(side_effect=asyncio.CancelledError())
+    )
+    monkeypatch.setattr(route.marznode, "nodes", {17: node})
+    config = SimpleNamespace(config="{}", format=SimpleNamespace(value=1))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(route.alter_node_xray_config(17, "xray", None, config))
+
+
+def test_shutdown_closes_registered_nodes(monkeypatch):
+    from app import marzneshin as panel
+
+    nodes = [SimpleNamespace(stop=AsyncMock()) for _ in range(2)]
+    monkeypatch.setattr(panel.marznode, "nodes", dict(enumerate(nodes)))
+    monkeypatch.setattr(panel, "nodes_startup", AsyncMock())
+    monkeypatch.setattr(panel, "scheduler", Mock(running=True))
+
+    async def run():
+        async with panel.lifespan(panel.app):
+            assert len(panel.marznode.nodes) == 2
+
+    asyncio.run(run())
+    panel.scheduler.shutdown.assert_called_once()
+    assert not panel.marznode.nodes
+    for node in nodes:
+        node.stop.assert_awaited_once()

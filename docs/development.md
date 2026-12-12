@@ -99,6 +99,14 @@ Before tagging, create the public `marzneshin` repository on Docker Hub. Set the
 
 To mirror a published stable release without rebuilding, run [Mirror stable image](../.github/workflows/mirror.yml) on `master`. Set `version` to the release tag (for example, `v0.8.1`) and `digest` to the complete `sha256:…` index digest recorded in the GitHub release notes. Leave `latest` off unless promoting the current latest stable release.
 
+## Node recovery and traffic recording
+
+Run `python -m pytest tests/test_node_recovery.py tests/test_node_tls.py tests/test_record_usages.py` in an isolated test environment. Keep snapshot recovery independent of transport state changes, allow only one update stream per node and propagate cancellation. Never log raw RPC payloads or credentials.
+
+On Windows, start the panel through `python main.py` to use the selector event loop. The default Windows proactor loop can hang at interpreter shutdown with an active `grpcio` stream. Test both recovery and process exit. Failed or cancelled restarts trigger a fresh snapshot without replaying the restart request.
+
+The recorder polls each node once per cycle. It writes user counters, node totals and hourly usage in one transaction and schedules threshold notifications after commit. A pre-commit operational failure gets one retry using the same samples. After an integrity or stale-row failure, the recorder retries by node and checks which users still exist. Node totals retain raw traffic for deleted users. Only existing accounts receive usage and hourly rows. Never automatically replay an uncertain commit. The protocol has no durable acknowledgement of panel persistence, so a process crash or sustained database outage can still lose usage. Recheck both rollback and lost-commit-response cases when changing this path.
+
 ## Privacy review
 
 Before pushing, run `python3 -I tools/check_privacy.py origin/master HEAD` from a full clone. Use a project role or GitHub noreply address for commits. Review the display name separately. The check cannot recognize every personal name or secret. GitHub receives commits before CI runs, so a failed scan cannot undo a public disclosure.

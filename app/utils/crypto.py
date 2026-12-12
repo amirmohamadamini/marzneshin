@@ -79,12 +79,15 @@ def generate_certificate():
 def create_secure_context(
     client_cert: str,
     client_key: str,
-    trusted: str,
+    trusted: str | None,
 ) -> ssl.SSLContext:
-    ctx = ssl.create_default_context(cafile=trusted)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.load_cert_chain(client_cert, client_key)
-    ctx.set_ciphers("ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20")
-    ctx.set_alpn_protocols(["h2"])
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if trusted is None:
+        # Older nodes generate self-signed certificates without a hostname.
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ctx.load_verify_locations(cafile=trusted)
+        ctx.hostname_checks_common_name = False
     return ctx

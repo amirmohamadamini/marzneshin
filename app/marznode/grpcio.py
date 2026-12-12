@@ -1,29 +1,19 @@
 import asyncio
 import atexit
-import logging
 
 from _testcapi import INT_MAX
-from grpc import ChannelConnectivity, RpcError
+from grpc import ChannelConnectivity
 from grpc.aio import insecure_channel
 
 from .base import MarzNodeBase
 from .database import MarzNodeDB
 from .marznode_pb2 import (
     UserData,
-    UsersData,
-    Empty,
     User,
     Inbound,
     BackendLogsRequest,
-    RestartBackendRequest,
-    BackendConfig,
-    Backend,
-    BackendStats,
 )
 from .marznode_pb2_grpc import MarzServiceStub
-from ..models.node import NodeStatus
-
-logger = logging.getLogger(__name__)
 
 channel_options = [
     ("grpc.keepalive_time_ms", 8000),
@@ -40,7 +30,7 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
     def __init__(
         self, node_id: int, address: str, port: int, usage_coefficient: int = 1
     ):
-        self.id = node_id
+        super().__init__(node_id, usage_coefficient, queue_limit=5)
         self._address = address
         self._port = port
 
@@ -49,54 +39,60 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
         )
         self._stub = MarzServiceStub(self._channel)
         self._monitor_task = asyncio.create_task(self._monitor_channel())
-        self._streaming_task = None
-
-        self._updates_queue = asyncio.Queue(5)
-        self.synced = False
-        self.usage_coefficient = usage_coefficient
         atexit.register(self._close_channel)
 
     async def stop(self):
-        await self._channel.close()
+        atexit.unregister(self._close_channel)
         self._monitor_task.cancel()
+        await asyncio.gather(self._monitor_task, return_exceptions=True)
+        await self._stop_stream()
+        await self._channel.close()
 
     def _close_channel(self):
         asyncio.run(self._channel.close())
 
     async def _monitor_channel(self):
-        try:
-            await asyncio.wait_for(self._channel.channel_ready(), timeout=5)
-        except TimeoutError:
-            logger.info("timeout for node, id: %i", self.id)
-            self.set_status(NodeStatus.unhealthy, "timeout")
-        while state := self._channel.get_state():
-            logger.debug("node %i state: %s", self.id, state.value)
-            try:
-                if state != ChannelConnectivity.READY:
-                    raise RpcError
-                await self._sync()
-                self._streaming_task = asyncio.create_task(
-                    self._stream_user_updates()
-                )
-            except RpcError:
-                self.synced = False
-                self.set_status(NodeStatus.unhealthy)
-                if self._streaming_task:
-                    self._streaming_task.cancel()
+        while True:
+            state = self._channel.get_state(try_to_connect=True)
+            if state == ChannelConnectivity.SHUTDOWN:
+                return
+            if state == ChannelConnectivity.READY:
+                try:
+                    await self._ensure_stream()
+                except Exception as exc:
+                    self._sync_failed("snapshot", exc)
             else:
-                self.set_status(NodeStatus.healthy)
-                logger.info("Connected to node %i", self.id)
+                await self._stop_stream()
+                self._mark_unhealthy()
 
-            await self._channel.wait_for_state_change(state)
+            if state != ChannelConnectivity.READY:
+                await self._channel.wait_for_state_change(state)
+            elif not self.synced:
+                # A rejected snapshot can leave the transport READY.
+                await asyncio.sleep(10)
+            else:
+                changed = asyncio.create_task(
+                    self._channel.wait_for_state_change(state)
+                )
+                try:
+                    await asyncio.wait(
+                        (changed, self._streaming_task),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if changed.done():
+                        await changed
+                    else:
+                        await asyncio.sleep(10)
+                finally:
+                    changed.cancel()
+                    await asyncio.gather(changed, return_exceptions=True)
 
     async def _stream_user_updates(self):
-        logger.debug("opened the stream")
         stream = self._stub.SyncUsers()
-        while True:
-            user_update = await self._updates_queue.get()
-            logger.debug("got something from queue")
-            user = user_update["user"]
-            try:
+        try:
+            while True:
+                user_update = await self._updates_queue.get()
+                user = user_update["user"]
                 await stream.write(
                     UserData(
                         user=User(
@@ -107,41 +103,8 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
                         ],
                     )
                 )
-            except RpcError:
-                self.synced = False
-                self.set_status(NodeStatus.unhealthy)
-                return
-
-    async def update_user(self, user, inbounds: set[str] | None = None):
-        if inbounds is None:
-            inbounds = set()
-
-        await self._updates_queue.put({"user": user, "inbounds": inbounds})
-
-    async def _repopulate_users(self, users_data: list[dict]) -> None:
-        updates = [
-            UserData(
-                user=User(id=u["id"], username=u["username"], key=u["key"]),
-                inbounds=[Inbound(tag=t) for t in u["inbounds"]],
-            )
-            for u in users_data
-        ]
-        await self._stub.RepopulateUsers(UsersData(users_data=updates))
-
-    async def fetch_users_stats(self):
-        response = await self._stub.FetchUsersStats(Empty())
-        return response.users_stats
-
-    async def _fetch_backends(self) -> list:
-        response = await self._stub.FetchBackends(Empty())
-        return response.backends
-
-    async def _sync(self):
-        backends = await self._fetch_backends()
-        self.store_backends(backends)
-        users = self.list_users()
-        await self._repopulate_users(users)
-        self.synced = True
+        finally:
+            stream.cancel()
 
     async def get_logs(self, name: str = "xray", include_buffer=True):
         async for response in self._stub.StreamBackendLogs(
@@ -150,33 +113,3 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
             )
         ):
             yield response.line
-
-    async def restart_backend(
-        self, name: str, config: str, config_format: int
-    ):
-        try:
-            await self._stub.RestartBackend(
-                RestartBackendRequest(
-                    backend_name=name,
-                    config=BackendConfig(
-                        configuration=config, config_format=config_format
-                    ),
-                )
-            )
-            await self._sync()
-        except RpcError:
-            self.synced = False
-            self.set_status(NodeStatus.unhealthy)
-            raise
-        else:
-            self.set_status(NodeStatus.healthy)
-
-    async def get_backend_config(self, name: str = "xray"):
-        response = await self._stub.FetchBackendConfig(Backend(name=name))
-        return response.configuration, response.config_format
-
-    async def get_backend_stats(self, name: str):
-        response: BackendStats = await self._stub.GetBackendStats(
-            Backend(name=name)
-        )
-        return response

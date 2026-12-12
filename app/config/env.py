@@ -22,6 +22,7 @@ UVICORN_PORT = config("UVICORN_PORT", cast=int, default=8000)
 UVICORN_UDS = config("UVICORN_UDS", default=None)
 UVICORN_SSL_CERTFILE = config("UVICORN_SSL_CERTFILE", default=None)
 UVICORN_SSL_KEYFILE = config("UVICORN_SSL_KEYFILE", default=None)
+NODE_TLS_CA_FILE = config("NODE_TLS_CA_FILE", default=None)
 
 
 DEBUG = config("DEBUG", default=False, cast=bool)

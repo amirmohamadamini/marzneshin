@@ -1,17 +1,121 @@
+import asyncio
+import logging
 from abc import ABC
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from ..models.node import NodeStatus
+from .marznode_pb2 import (
+    UserData,
+    UsersData,
+    Empty,
+    User,
+    Inbound,
+    RestartBackendRequest,
+    BackendConfig,
+    Backend,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class MarzNodeBase(ABC):
+    def __init__(self, node_id: int, usage_coefficient: int, queue_limit: int):
+        self.id = node_id
+        self.usage_coefficient = usage_coefficient
+        self._updates_queue = asyncio.Queue(queue_limit)
+        self._sync_lock = asyncio.Lock()
+        self._streaming_task = None
+        self.synced = False
+        self._unhealthy_reported = False
+
+    async def _stop_stream(self):
+        self.synced = False
+        if self._streaming_task is not None:
+            self._streaming_task.cancel()
+            await asyncio.gather(self._streaming_task, return_exceptions=True)
+            self._streaming_task = None
+
+    async def _ensure_stream(self):
+        async with self._sync_lock:
+            if (
+                self.synced
+                and self._streaming_task
+                and not self._streaming_task.done()
+            ):
+                return
+            await self._stop_stream()
+            await self._sync()
+            self._streaming_task = asyncio.create_task(self._run_stream())
+            self._mark_healthy()
+            logger.info("Connected to node %i", self.id)
+
+    async def _run_stream(self):
+        try:
+            await self._stream_user_updates()
+        except Exception as exc:
+            self._sync_failed("update stream", exc)
+
+    def _sync_failed(self, operation, exc):
+        self.synced = False
+        # RPC details can contain credentials or user data.
+        logger.warning(
+            "Node %i %s failed (%s)", self.id, operation, type(exc).__name__
+        )
+        self._mark_unhealthy()
+
+    def _mark_healthy(self):
+        self.set_status(NodeStatus.healthy)
+        self._unhealthy_reported = False
+
+    def _mark_unhealthy(self):
+        if self._unhealthy_reported:
+            return
+        try:
+            self.set_status(NodeStatus.unhealthy)
+            self._unhealthy_reported = True
+        except SQLAlchemyError as exc:
+            # Failed status writes must not terminate the recovery loop.
+            logger.warning(
+                "Node %i status update failed (%s)",
+                self.id,
+                type(exc).__name__,
+            )
+
     async def stop(self):
         """stops all operations"""
 
     async def update_user(
-        self, user, inbounds: list[str] | None = None
-    ) -> None:
-        """updates a user on the node"""
+        self, user, inbounds: list[str] | set[str] | None = None
+    ):
+        await self._updates_queue.put(
+            {"user": user, "inbounds": inbounds or ()}
+        )
+
+    async def _repopulate_users(self, users_data: list[dict]) -> None:
+        updates = [
+            UserData(
+                user=User(id=u["id"], username=u["username"], key=u["key"]),
+                inbounds=[Inbound(tag=t) for t in u["inbounds"]],
+            )
+            for u in users_data
+        ]
+        await self._stub.RepopulateUsers(UsersData(users_data=updates))
 
     async def fetch_users_stats(self):
-        """get user stats from the node"""
+        response = await self._stub.FetchUsersStats(Empty())
+        return response.users_stats
+
+    async def _fetch_backends(self) -> list:
+        response = await self._stub.FetchBackends(Empty())
+        return response.backends
+
+    async def _sync(self):
+        backends = await self._fetch_backends()
+        self.store_backends(backends)
+        users = self.list_users()
+        await self._repopulate_users(users)
+        self.synced = True
 
     async def get_logs(self, name: str, include_buffer: bool):
         pass
@@ -19,10 +123,30 @@ class MarzNodeBase(ABC):
     async def restart_backend(
         self, name: str, config: str, config_format: int
     ):
-        pass
+        async with self._sync_lock:
+            try:
+                await self._stub.RestartBackend(
+                    RestartBackendRequest(
+                        backend_name=name,
+                        config=BackendConfig(
+                            configuration=config, config_format=config_format
+                        ),
+                    )
+                )
+                await self._sync()
+            except (Exception, asyncio.CancelledError) as exc:
+                # Wake the READY monitor even when only the restart RPC failed.
+                # The monitor drains the cancelled stream before resyncing.
+                if self._streaming_task is not None:
+                    self._streaming_task.cancel()
+                self._sync_failed("backend restart", exc)
+                raise
+            else:
+                self._mark_healthy()
 
-    async def get_backend_config(self, name: str) -> tuple[str, str]:
-        pass
+    async def get_backend_config(self, name: str = "xray"):
+        response = await self._stub.FetchBackendConfig(Backend(name=name))
+        return response.configuration, response.config_format
 
     async def get_backend_stats(self, name: str):
-        pass
+        return await self._stub.GetBackendStats(Backend(name=name))

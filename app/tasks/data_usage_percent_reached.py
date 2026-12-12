@@ -15,16 +15,17 @@ from app.notification import get_notification_manager, notify
 _USAGE_CHECK_BATCH_SIZE = 300
 
 
-async def data_usage_percent_reached(db: Session, users_usage: list) -> None:
-    """Schedule notifications for users crossing the usage threshold."""
+def usage_notifications(db: Session, users_usage: list) -> list[UserResponse]:
+    """Prepare notifications for users crossing the usage threshold."""
 
     if not users_usage:
-        return
+        return []
     try:
         get_notification_manager()
     except ValueError:
-        return
+        return []
 
+    notifications = []
     users_usage_dict = {user["id"]: user["value"] for user in users_usage}
 
     # The projected usage is for notification payloads. The recorder writes it.
@@ -56,11 +57,16 @@ async def data_usage_percent_reached(db: Session, users_usage: list) -> None:
 
             for user in exceeding_users:
                 user.used_traffic += increases[user.id]
-                asyncio.ensure_future(
-                    notify(
-                        action=UserNotification.Action.reached_usage_percent,
-                        user=UserResponse.model_validate(user),
-                    )
-                )
+                notifications.append(UserResponse.model_validate(user))
 
     db.expunge_all()
+    return notifications
+
+
+def send_notifications(users: list[UserResponse]) -> None:
+    for user in users:
+        asyncio.ensure_future(
+            notify(
+                action=UserNotification.Action.reached_usage_percent, user=user
+            )
+        )
