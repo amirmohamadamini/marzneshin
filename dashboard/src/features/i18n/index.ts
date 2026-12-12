@@ -7,6 +7,7 @@ import "dayjs/locale/ar";
 import LanguageDetector from 'i18next-browser-languagedetector';
 import HttpApi from 'i18next-http-backend';
 import { initReactI18next } from 'react-i18next';
+import english from '../../../public/locales/en.json';
 
 declare module 'i18next' {
     interface CustomTypeOptions {
@@ -27,6 +28,9 @@ i18n
     .init({
         debug: process.env.NODE_ENV === 'development',
         fallbackLng: 'en',
+        // Keep the fallback in sync with the UI, even before a locale request finishes.
+        resources: { en: { translation: english } },
+        partialBundledLanguages: true,
         interpolation: {
             escapeValue: false,
         },
@@ -38,7 +42,7 @@ i18n
             order: ['localStorage', 'sessionStorage', 'cookie', 'navigator'],
         },
         backend: {
-            loadPath: `/locales/{{lng}}.json`,
+            loadPath: `/locales/{{lng}}.json?v=${import.meta.env.VITE_LOCALE_REVISION}`,
         },
         supportedLngs: ['en', 'kur', 'kmr', 'ckb', 'fa', 'ru', 'ar', 'zh-cn'],
     });

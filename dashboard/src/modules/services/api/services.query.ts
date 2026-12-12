@@ -53,6 +53,12 @@ export async function fetchUserServices({ queryKey }: SelectableEntityQueryKeyTy
 
 export const ServicesQueryFetchKey = "services";
 
+export const useServiceAvailabilityQuery = () => useQuery({
+    queryKey: [ServicesQueryFetchKey, "available"],
+    queryFn: () => fetch<boolean>("/services/available"),
+    staleTime: 10_000,
+});
+
 export const useServicesQuery = ({
     page, size, sortBy = "created_at", desc = false, filters = {}
 }: UseEntityQueryProps) => {

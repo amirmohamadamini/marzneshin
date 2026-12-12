@@ -6,7 +6,7 @@ from fastapi_pagination.links import Page
 
 from app import marznode
 from app.db import crud
-from app.db.models import Service, User
+from app.db.models import Service, User, inbounds_services, users_services
 from app.dependencies import DBDep, AdminDep, SudoAdminDep, ServiceDep
 from app.models.proxy import Inbound
 from app.models.service import ServiceCreate, ServiceModify, ServiceResponse
@@ -15,17 +15,53 @@ from app.models.user import UserResponse
 router = APIRouter(prefix="/services", tags=["Service"])
 
 
+def _visible_services(db, admin):
+    query = db.query(Service)
+    if not admin.is_sudo and not admin.all_services_access:
+        query = query.filter(Service.id.in_(admin.service_ids))
+    return query
+
+
+def _service_page(db, services):
+    # Fetch only IDs for this page, without materializing full users or configs.
+    items = {
+        service.id: ServiceResponse(
+            id=service.id, name=service.name, inbound_ids=[], user_ids=[]
+        )
+        for service in services
+    }
+    if not items:
+        return []
+
+    links = users_services.c
+    for service_id, user_id in (
+        db.query(links.service_id, links.user_id)
+        .join(User, User.id == links.user_id)
+        .filter(links.service_id.in_(items.keys()), User.removed.is_(False))
+    ):
+        items[service_id].user_ids.append(user_id)
+
+    links = inbounds_services.c
+    for service_id, inbound_id in db.query(
+        links.service_id, links.inbound_id
+    ).filter(links.service_id.in_(items.keys())):
+        items[service_id].inbound_ids.append(inbound_id)
+
+    return list(items.values())
+
+
 @router.get("", response_model=Page[ServiceResponse])
 def get_services(db: DBDep, admin: AdminDep, name: str = Query(None)):
-    query = db.query(Service)
-
+    query = _visible_services(db, admin)
     if name:
         query = query.filter(Service.name.ilike(f"%{name}%"))
 
-    if not admin.is_sudo and not admin.all_services_access:
-        query = query.filter(Service.id.in_(admin.service_ids))
+    return paginate(query, transformer=lambda rows: _service_page(db, rows))
 
-    return paginate(query)
+
+@router.get("/available")
+def services_available(db: DBDep, admin: AdminDep) -> bool:
+    return db.query(_visible_services(db, admin).exists()).scalar()
 
 
 @router.post("", response_model=ServiceResponse)

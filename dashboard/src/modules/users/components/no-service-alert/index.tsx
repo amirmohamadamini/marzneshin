@@ -1,4 +1,4 @@
-import { useServicesQuery } from '@marzneshin/modules/services';
+import { useServiceAvailabilityQuery } from '@marzneshin/modules/services';
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next';
 import {
@@ -7,8 +7,8 @@ import {
 
 export const UsersNoServiceAlert = () => {
     const { t } = useTranslation();
-    const { data } = useServicesQuery({ page: 1, size: 10 });
-    return (data && data.pageCount === 0) && (
+    const { data: available, isSuccess } = useServiceAvailabilityQuery();
+    return isSuccess && available === false && (
         <AlertCard
             title={t('page.users.services-alert.title')}
             desc={

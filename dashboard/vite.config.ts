@@ -4,6 +4,18 @@ import { TanStackRouterVite } from '@tanstack/router-vite-plugin';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import path from 'path';
 import { execSync } from 'child_process';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+
+// Nightly builds share the same version string, but their dictionaries can differ.
+function localeRevision() {
+    const directory = path.resolve(__dirname, 'public/locales');
+    const hash = createHash('sha256');
+    for (const file of readdirSync(directory).sort()) {
+        if (file.endsWith('.json')) hash.update(file).update(readFileSync(path.join(directory, file)));
+    }
+    return hash.digest('hex').slice(0, 12);
+}
 
 function checkTagIsHead(): boolean {
     try {
@@ -33,6 +45,9 @@ export default defineConfig(({ mode }) => {
     }
 
     return {
+        define: {
+            'import.meta.env.VITE_LOCALE_REVISION': JSON.stringify(localeRevision()),
+        },
         plugins: [
             TanStackRouterVite(),
             tsconfigPaths(),
