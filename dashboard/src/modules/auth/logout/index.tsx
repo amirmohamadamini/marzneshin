@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import { Button } from "@marzneshin/common/components";
 import { useNavigate } from "@tanstack/react-router";
 import { LogOut } from "lucide-react";
@@ -17,7 +18,7 @@ export const Logout: FC<LogoutProps> = () => {
             onClick={handleLogout}
             className="hstack gap-2 items-center justify-end w-full h-4 p-0"
         >
-            Logout
+            <Trans i18nKey="logout" />
             <LogOut className="size-4" />
         </Button>
     );

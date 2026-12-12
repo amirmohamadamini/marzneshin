@@ -27,12 +27,17 @@ export function DataTableActionsCell<TData>({
     row, onDelete, onEdit, onOpen
 }: DataTableActionsCellProps<TData>) {
     const { t } = useTranslation();
+    const label = row.getAllCells().find(cell =>
+        ["username", "name", "remark", "tag"].includes(cell.column.id)
+    )?.getValue();
 
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button variant="ghost" data-testid="action-menu-open" className="p-0 w-8 h-8">
-                    <span className="sr-only">Open menu</span>
+                    <span className="sr-only">
+                        {label ? t("table.actionsFor", { name: String(label) }) : t("actions")}
+                    </span>
                     <MoreHorizontal className="w-4 h-4" />
                 </Button>
             </DropdownMenuTrigger>

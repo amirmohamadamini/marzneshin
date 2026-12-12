@@ -35,7 +35,7 @@ async function renderNavigation(
     const i18n = createInstance();
     await i18n.init({
         lng: "en",
-        resources: { en: { translation: { statistics: "Traffic overview" } } },
+        resources: { en: { translation: { statistics: "Traffic overview", statsShort: "Stats" } } },
     });
     render(
         <I18nextProvider i18n={i18n}>
@@ -96,6 +96,7 @@ describe("Dashboard navigation", () => {
         expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(paths);
         const home = screen.getByRole("link", { name: "Home" });
         const statistics = screen.getByRole("link", { name: "Traffic overview" });
+        if (sudo) expect(statistics).toHaveTextContent("Stats");
         expect(home).toHaveClass("bg-primary");
         fireEvent.click(statistics);
         await waitFor(() => expect(router.state.location.pathname).toBe("/statistics"));

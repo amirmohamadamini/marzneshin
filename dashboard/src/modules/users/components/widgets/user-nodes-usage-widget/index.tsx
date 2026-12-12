@@ -41,7 +41,7 @@ export const UserNodesUsageWidget: FC<UserNodesUsageWidgetProps> = ({
                                 {totalAmount} {totalMetric}
                             </span>
                             <span className="text-sm flex justify-end  text-muted-foreground w-full">
-                                Total
+                                {t("trafficTotal")}
                             </span>
                         </div>
                     }

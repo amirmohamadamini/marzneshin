@@ -18,7 +18,6 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@marzneshin/common/components"
-import { cn } from "@marzneshin/common/utils";
 import { Filter, FilterX } from "lucide-react";
 
 interface DataTableColumnHeaderFilterOptionProps<TData, TValue>
@@ -33,96 +32,64 @@ export function DataTableColumnHeaderFilterOption<TData, TValue>(
 ) {
     const [open, setOpen] = React.useState(false)
     const isDesktop = useScreenBreakpoint("md");
-    const [selectedOption, setSelectedOption] = React.useState<string | null>(
-        null
-    )
-    const { filters, table: { setPageIndex } } = useEntityTableContext();
-
-    function handleClearingFilter() {
-        filters.setColumnsFilter({ ...filters.columnsFilter, [column.id]: undefined });
-        setSelectedOption(null);
-        setPageIndex(1);
-    }
-
-    if (isDesktop) {
-        return (
-            <Popover open={open} onOpenChange={setOpen}>
-                <PopoverTrigger asChild>
-                    <Button variant="ghost" size="sm" className="data-[state=open]:bg-accent justify-start">
-                        {selectedOption ? selectedOption : title}
-                        <Button
-                            variant="ghost"
-                            onMouseDown={handleClearingFilter}
-                            size="sm"
-                            className={cn("p-2 ml-1", { "hover:text-destructive/90": !!selectedOption, "hover:text-primary/90": !selectedOption })}
-                        >
-                            {selectedOption ?
-                                <FilterX className="size-4" />
-                                :
-                                <Filter className="size-4" />
-                            }
-                        </Button>
-                    </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[200px] p-0" align="start">
-                    <ComboFilterOptionList setOpen={setOpen} columnName={column.id} setSelectedOption={(value) => { setSelectedOption(value); setPageIndex(1); }} options={options} />
-                </PopoverContent>
-            </Popover>
-        )
-    }
-
-    return (
-        <Drawer open={open} onOpenChange={setOpen}>
-            <DrawerTrigger asChild>
-                <Button variant="ghost" size="sm" className="data-[state=open]:bg-accent w-fit justify-start">
-                    {selectedOption ? selectedOption : title}
-                </Button>
-            </DrawerTrigger>
-            <DrawerContent>
-                <div className="mt-4 border-t">
-                    <ComboFilterOptionList setOpen={setOpen} columnName={column.id} setSelectedOption={setSelectedOption} options={options} />
-                </div>
-            </DrawerContent>
-        </Drawer>
-    )
-}
-
-interface ComboFilterOptionListProps {
-    setOpen: (open: boolean) => void
-    setSelectedOption: (option: string | null) => void
-    columnName: string
-    options: string[]
-}
-
-function ComboFilterOptionList({
-    setOpen,
-    setSelectedOption,
-    options,
-    columnName,
-}: ComboFilterOptionListProps) {
-    const { filters } = useEntityTableContext();
+    const { filters, table } = useEntityTableContext();
     const { t } = useTranslation();
-    return (
+    const selectedOption = filters.columnsFilter[column.id];
+    const trigger = (
+        <Button type="button" variant="ghost" size="sm" className="data-[state=open]:bg-accent gap-2">
+            {selectedOption || title}
+            <Filter className="size-4" />
+        </Button>
+    );
+    const menu = (
         <Command>
-            <CommandInput className="border-0 focus:ring-0" placeholder="Filters..." />
+            <CommandInput className="border-0 focus:ring-0" placeholder={t("search")} />
             <CommandList>
                 <CommandEmpty>{t("table.no-result-found")}</CommandEmpty>
                 <CommandGroup>
-                    {options.map((option) => (
-                        <CommandItem
-                            key={option}
-                            value={option}
-                            onSelect={(value) => {
-                                setSelectedOption(value)
-                                setOpen(false)
-                                filters.setColumnsFilter({ ...filters.columnsFilter, [columnName]: value })
-                            }}
-                        >
+                    {options.map(option => (
+                        <CommandItem key={option} value={option} onSelect={() => applyFilter(option)}>
                             {option}
                         </CommandItem>
                     ))}
                 </CommandGroup>
             </CommandList>
         </Command>
-    )
+    );
+
+    function applyFilter(value?: string) {
+        table.setPageIndex(0);
+        filters.setColumnsFilter({ ...filters.columnsFilter, [column.id]: value });
+        setOpen(false);
+    }
+
+    return (
+        <div className="flex items-center">
+            {isDesktop ? (
+                <Popover open={open} onOpenChange={setOpen}>
+                    <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+                    <PopoverContent className="w-[200px] p-0" align="start">{menu}</PopoverContent>
+                </Popover>
+            ) : (
+                <Drawer open={open} onOpenChange={setOpen}>
+                    <DrawerTrigger asChild>{trigger}</DrawerTrigger>
+                    <DrawerContent>
+                        <div className="mt-4 border-t">{menu}</div>
+                    </DrawerContent>
+                </Drawer>
+            )}
+            {selectedOption && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="p-2 hover:text-destructive"
+                    onClick={() => applyFilter()}
+                    aria-label={t("table.clearFilter", { name: title })}
+                >
+                    <FilterX className="size-4" />
+                </Button>
+            )}
+        </div>
+    );
 }

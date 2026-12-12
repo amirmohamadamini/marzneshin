@@ -4,6 +4,7 @@ import {
     Sheet,
     SheetContent,
     SheetHeader,
+    SheetDescription,
     SheetTitle,
 } from "@marzneshin/common/components";
 import { useTranslation } from "react-i18next";
@@ -14,10 +15,11 @@ export interface SettingsDialogProps {
     onClose?: () => void;
 }
 
-export const SettingsDialog: FC<SettingsDialogProps & PropsWithChildren> = ({
+export const SettingsDialog: FC<SettingsDialogProps & PropsWithChildren<{ description?: string | null }>> = ({
     open,
     onOpenChange,
     children,
+    description,
     onClose = () => null,
 }) => {
     const { t, i18n } = useTranslation();
@@ -34,6 +36,7 @@ export const SettingsDialog: FC<SettingsDialogProps & PropsWithChildren> = ({
             >
                 <SheetHeader>
                     <SheetTitle>{t("settings")}</SheetTitle>
+                    <SheetDescription className="sr-only">{description}</SheetDescription>
                 </SheetHeader>
                 <ScrollArea dir={i18n.dir()} className="flex flex-col gap-4 h-[calc(100vh-100px)] max-h-full">
                     {children}

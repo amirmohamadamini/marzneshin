@@ -140,12 +140,12 @@ export function SubscriptionRulesForm() {
                         </div>
                     }
                 />
-                <HStack className="w-full flex-end">
+                <HStack className="w-full flex-wrap justify-end">
                     <Button
                         type="button"
                         variant="destructive"
                         className="w-fit"
-                        onMouseDown={handleResetLocalChanges}
+                        onClick={handleResetLocalChanges}
                     >
                         {t("page.settings.subscription-settings.reset-local-changes")}
                     </Button>

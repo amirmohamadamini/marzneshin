@@ -5,6 +5,7 @@ import {
     CaretSortIcon,
     EyeNoneIcon,
 } from "@radix-ui/react-icons"
+import { useTranslation } from "react-i18next"
 import { Column } from "@tanstack/react-table"
 
 import {
@@ -28,6 +29,7 @@ export function DataTableColumnHeader<TData, TValue>({
     title,
     className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
+    const { t } = useTranslation();
     if (!column.getCanSort()) {
         return <div className={cn(className)}>{title}</div>
     }
@@ -39,31 +41,31 @@ export function DataTableColumnHeader<TData, TValue>({
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="-ml-3 h-8 data-[state=open]:bg-accent"
+                        className="-ms-3 h-8 data-[state=open]:bg-accent"
                     >
                         <span>{title}</span>
                         {column.getIsSorted() === "desc" ? (
-                            <ArrowDownIcon className="ml-2 w-4 h-4" />
+                            <ArrowDownIcon className="ms-2 w-4 h-4" />
                         ) : column.getIsSorted() === "asc" ? (
-                            <ArrowUpIcon className="ml-2 w-4 h-4" />
+                            <ArrowUpIcon className="ms-2 w-4 h-4" />
                         ) : (
-                            <CaretSortIcon className="ml-2 w-4 h-4" />
+                            <CaretSortIcon className="ms-2 w-4 h-4" />
                         )}
                     </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                     <DropdownMenuItem onClick={() => column.toggleSorting(false)}>
-                        <ArrowUpIcon className="mr-2 w-3.5 h-3.5 text-muted-foreground/70" />
-                        Asc
+                        <ArrowUpIcon className="me-2 w-3.5 h-3.5 text-muted-foreground/70" />
+                        {t("table.asc")}
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => column.toggleSorting(true)}>
-                        <ArrowDownIcon className="mr-2 w-3.5 h-3.5 text-muted-foreground/70" />
-                        Desc
+                        <ArrowDownIcon className="me-2 w-3.5 h-3.5 text-muted-foreground/70" />
+                        {t("table.desc")}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => column.toggleVisibility(false)}>
-                        <EyeNoneIcon className="mr-2 w-3.5 h-3.5 text-muted-foreground/70" />
-                        Hide
+                        <EyeNoneIcon className="me-2 w-3.5 h-3.5 text-muted-foreground/70" />
+                        {t("table.hide")}
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>

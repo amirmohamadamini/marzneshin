@@ -4,7 +4,6 @@ import {
     FormField,
     FormItem,
     Input,
-    SortableDragHandle,
     SortableItem,
     Select,
     SelectContent,
@@ -13,6 +12,8 @@ import {
     SelectValue,
     DeleteConfirmation
 } from "@marzneshin/common/components";
+import { SortableDragHandle } from "@marzneshin/common/components/ui/sortable/drag-handle";
+import { useTranslation } from "react-i18next";
 import { useDialog } from "@marzneshin/common/hooks";
 import {
     Schema
@@ -31,6 +32,7 @@ interface RuleItemProps {
 }
 
 export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
+    const { t } = useTranslation();
     const form = useFormContext();
     const [deleteDialogOpen, setDeleteDialogOpen] = useDialog(false);
 
@@ -50,7 +52,7 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                             <FormItem>
                                 <FormControl>
                                     <div>
-                                        <Input className="h-8" {...field} />
+                                        <Input dir="ltr" aria-label={`${t("pattern")} ${index + 1}`} className="h-8" {...field} />
                                     </div>
                                 </FormControl>
                             </FormItem>
@@ -64,7 +66,7 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                                 <Select onValueChange={field.onChange} defaultValue={field.value}>
                                     <FormControl>
                                         <div>
-                                            <SelectTrigger className="h-8 p-2">
+                                            <SelectTrigger aria-label={`${t("result")} ${index + 1}`} className="h-8 p-2">
                                                 <SelectValue />
                                             </SelectTrigger>
                                         </div>
@@ -84,6 +86,8 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                         )}
                     />
                     <SortableDragHandle
+                        type="button"
+                        aria-label={t("moveRule", { number: index + 1 })}
                         variant="outline"
                         size="icon"
                         className="size-8 shrink-0"
@@ -104,7 +108,7 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                             className="size-4 text-destructive"
                             aria-hidden="true"
                         />
-                        <span className="sr-only">Remove</span>
+                        <span className="sr-only">{t("removeRule", { number: index + 1 })}</span>
                     </Button>
                 </div>
             </SortableItem>

@@ -9,11 +9,15 @@ import {
   TabsList,
   TabsTrigger,
 } from "@marzneshin/common/components";
-import { NodeConfigEditor } from "./node-config-editor";
+import { lazy, Suspense } from "react";
 import { LogContainer } from "../../log";
 import { useTranslation } from "react-i18next";
 import { type NodeType, useBackendStatsQuery } from "../..";
 import type { FC } from "react";
+
+const NodeConfigEditor = lazy(() => import("./node-config-editor").then(
+  ({ NodeConfigEditor }) => ({ default: NodeConfigEditor }),
+));
 
 export const NodeBackendSetting: FC<{ node: NodeType; backend: string }> = ({
   node,
@@ -21,17 +25,22 @@ export const NodeBackendSetting: FC<{ node: NodeType; backend: string }> = ({
 }) => {
   const { t } = useTranslation();
   const nodeBackend = node.backends.find((item) => item.name === backend);
-  const { data: backendStats } = useBackendStatsQuery(node, backend);
+  const { data: backendStats, isError, dataUpdatedAt } = useBackendStatsQuery(node, backend);
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center  gap-2 w-full">
+      <CardHeader className="flex flex-row flex-wrap items-center gap-2 w-full">
         <CardTitle className="capitalize">{backend}</CardTitle>
         {nodeBackend?.version && (
           <Badge className="size-fit">v{nodeBackend.version}</Badge>
         )}
-        {backendStats === null ? (
-          <Badge variant="disabled" className="size-fit">
-            {t("unknown")}
+        {isError || !backendStats ? (
+          <Badge variant={isError ? "warning" : "disabled"} role="status">
+            {isError ? t("statusUnavailable") : t("statusLoading")}
+            {isError && dataUpdatedAt > 0 && (
+              <span className="ms-2">
+                {t("lastChecked")} {new Date(dataUpdatedAt).toLocaleString(document.documentElement.lang)}
+              </span>
+            )}
           </Badge>
         ) : backendStats.running ? (
           <Badge variant="positive" className="size-fit">
@@ -57,7 +66,9 @@ export const NodeBackendSetting: FC<{ node: NodeType; backend: string }> = ({
             <LogContainer node={node} backend={backend} />
           </TabsContent>
           <TabsContent value="config" className="h-full z-51">
-            <NodeConfigEditor entity={node} backend={backend} />
+            <Suspense fallback={<div className="h-[50vh] animate-pulse bg-muted" />}>
+              <NodeConfigEditor entity={node} backend={backend} />
+            </Suspense>
           </TabsContent>
         </Tabs>
       </CardContent>

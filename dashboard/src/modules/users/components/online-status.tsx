@@ -26,8 +26,10 @@ export const OnlineStatus: FC<OnlineStatusProps> = ({ user }) => {
     }
     return (
         <Tooltip>
-            <TooltipTrigger>
-                <Circle className={cn("w-5 h-5", statusColor)} />
+            <TooltipTrigger asChild>
+                <span role="img" aria-label={tooltip}>
+                    <Circle aria-hidden="true" className={cn("w-5 h-5", statusColor)} />
+                </span>
             </TooltipTrigger>
             <TooltipContent>
                 {tooltip}

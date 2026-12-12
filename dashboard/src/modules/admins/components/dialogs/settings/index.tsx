@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import {
   Awaiting,
   SettingsInfoSkeleton,
@@ -23,13 +24,13 @@ export const AdminsSettingsDialog: FC<AdminsSettingsDialogProps> = ({
 }) => {
 
   return (
-    <SettingsDialog open={open} onClose={onClose} onOpenChange={onOpenChange}>
+    <SettingsDialog description={entity?.username} open={open} onClose={onClose} onOpenChange={onOpenChange}>
       <Awaiting
         Component={
           entity ? (
             <AdminInfoTable admin={entity} />
           ) : (
-            <div>Not Found</div>
+            <div><Trans i18nKey="notFound" /></div>
           )
         }
         Skeleton={<SettingsInfoSkeleton />}

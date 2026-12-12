@@ -35,7 +35,7 @@ export const HostSettingsDialog: FC<HostsSettingsDialogProps> = ({
     const { t } = useTranslation();
 
     return (
-        <SettingsDialog open={open} onClose={onClose} onOpenChange={onOpenChange}>
+        <SettingsDialog description={entity?.remark} open={open} onClose={onClose} onOpenChange={onOpenChange}>
             <Table>
                 <TableBody>
                     <TableRowWithCell label={t("remark")} value={entity.remark} />

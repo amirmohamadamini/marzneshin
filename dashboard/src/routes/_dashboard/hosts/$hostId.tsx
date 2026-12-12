@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import {
     createFileRoute,
     defer,
@@ -47,7 +48,7 @@ export const Route = createFileRoute('/_dashboard/hosts/$hostId')({
         <AlertDialog open={true}>
             <AlertDialogContent>
                 <AlertDialogTitle>
-                    Host not found
+                    <Trans i18nKey="hostNotFound" />
                 </AlertDialogTitle>
             </AlertDialogContent>
         </AlertDialog>

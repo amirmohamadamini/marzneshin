@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import {
     ScrollArea,
     Tabs,
@@ -38,7 +39,7 @@ export const UsersSettingsDialog: FC<UsersSettingsDialogProps> = ({
     const { t } = useTranslation();
 
     return (
-        <SettingsDialog open={open} onClose={onClose} onOpenChange={onOpenChange}>
+        <SettingsDialog description={entity?.username} open={open} onClose={onClose} onOpenChange={onOpenChange}>
             <Awaiting
                 Component={
                     entity ? (
@@ -77,7 +78,7 @@ export const UsersSettingsDialog: FC<UsersSettingsDialogProps> = ({
                             </Tabs>
                         </ScrollArea>
                     ) : (
-                        <div>Not Found</div>
+                        <div><Trans i18nKey="notFound" /></div>
                     )
                 }
                 Skeleton={<SettingsInfoSkeleton />}

@@ -32,14 +32,14 @@ export const DashboardSidebar = ({ collapsed }: { collapsed: boolean }) => {
                     <Sidebar.Body>
                         {Object.entries(groups).map(([group, items]) => (
                             <div className="w-full" key={group}>
-                                <Sidebar.Group className="uppercase">{group}</Sidebar.Group>
+                                <Sidebar.Group className="uppercase">{t(group.toLowerCase(), { defaultValue: group })}</Sidebar.Group>
                                 {items.map((key) => {
                                     const item = dashboardNavigationItems[key];
                                     return (
                                         <Sidebar.Item
                                             key={key}
                                             {...item}
-                                            title={key === "statistics" ? t(key, { defaultValue: item.title }) : item.title}
+                                            title={t(key, { defaultValue: item.title })}
                                             variant={isCurrentRouteActive(item.to) ? "active" : "default"}
                                             className={cn("my-2 border-transparent", {
                                                 "w-10 h-10": collapsed,

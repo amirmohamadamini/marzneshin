@@ -65,7 +65,7 @@ export const useSidebarEntityTable = <T, S>({
         sidebarEntityId,
         secondaryEntityKey,
         {
-            page: pageIndex,
+            page: pageIndex + 1,
             size: pageSize,
         },
         primaryFilter.columnFilters,

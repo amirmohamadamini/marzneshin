@@ -50,7 +50,7 @@ export const NodesUsageWidget: FC<{ node: NodeType }> = ({ node }) => {
                                 {totalAmount} {totalMetric}
                             </span>
                             <span className="text-sm flex justify-end  text-muted-foreground w-full">
-                                Total
+                                {t("trafficTotal")}
                             </span>
                         </div>
                     }

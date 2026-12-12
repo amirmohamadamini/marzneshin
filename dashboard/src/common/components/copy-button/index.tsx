@@ -20,6 +20,7 @@ interface CopyToClipboardButtonProps {
     errorLabel?: string;
     className?: string;
     tooltipMsg?: string;
+    ariaLabel?: string;
 }
 
 export const CopyToClipboardButton: React.FC<CopyToClipboardButtonProps> = ({
@@ -31,6 +32,7 @@ export const CopyToClipboardButton: React.FC<CopyToClipboardButtonProps> = ({
     errorLabel,
     className,
     tooltipMsg,
+    ariaLabel,
 }) => {
     const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
@@ -65,6 +67,7 @@ export const CopyToClipboardButton: React.FC<CopyToClipboardButtonProps> = ({
             <CopyToClipboard text={text}>
                 <TooltipTrigger asChild>
                     <Button
+                        aria-label={ariaLabel ?? (isWithLabel ? undefined : tooltip || t("copy"))}
                         className={cn(className, "p-2 flex flex-row items-center gap-2")}
                         disabled={disabled || !healthy}
                         onClick={handleClick}

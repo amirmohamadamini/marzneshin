@@ -29,15 +29,15 @@ export const DataLimitResetStrategyField: FC<DataLimitResetStrategyFieldProps> =
                     <Select onValueChange={field.onChange} defaultValue={field.value}>
                         <FormControl>
                             <SelectTrigger>
-                                <SelectValue placeholder="Pick a date" />
+                                <SelectValue placeholder={t("page.users.data_limit_reset_strategy")} />
                             </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                            <SelectItem value="no_reset">None</SelectItem>
-                            <SelectItem value="day">Daily</SelectItem>
-                            <SelectItem value="week">Weekly</SelectItem>
-                            <SelectItem value="month">Monthly</SelectItem>
-                            <SelectItem value="year">Yearly</SelectItem>
+                            <SelectItem value="no_reset">{t("none")}</SelectItem>
+                            <SelectItem value="day">{t("daily")}</SelectItem>
+                            <SelectItem value="week">{t("weekly")}</SelectItem>
+                            <SelectItem value="month">{t("monthly")}</SelectItem>
+                            <SelectItem value="year">{t("yearly")}</SelectItem>
                         </SelectContent>
                     </Select>
                     <FormMessage />

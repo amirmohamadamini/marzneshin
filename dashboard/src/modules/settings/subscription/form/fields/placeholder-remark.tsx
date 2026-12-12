@@ -22,17 +22,17 @@ export const PlaceholderRemarkField = () => {
             name="placeholder_remark"
             render={({ field }) => (
                 <FormItem>
-                    <FormLabel className="flex flex-row items-center gap-2">
-                        {t("page.settings.subscription-settings.placeholder-remark")}
+                    <div className="flex flex-row items-center gap-2">
+                        <FormLabel>{t("page.settings.subscription-settings.placeholder-remark")}</FormLabel>
                         <Popover>
-                            <PopoverTrigger>
+                            <PopoverTrigger aria-label={`${t("info")} · ${t("page.settings.subscription-settings.placeholder-remark")}`}>
                                 <InfoIcon className="size-5" />
                             </PopoverTrigger>
                             <PopoverContent className="w-80">
                                 <PopoverGuide />
                             </PopoverContent>
                         </Popover>
-                    </FormLabel>
+                    </div>
                     <FormControl>
                         <Input className="h-8" {...field} />
                     </FormControl>

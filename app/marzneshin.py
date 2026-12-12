@@ -9,7 +9,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi_pagination import add_pagination
-from starlette.staticfiles import StaticFiles
 from uvicorn import Config, Server
 
 from app.config.env import (
@@ -27,6 +26,7 @@ from app.config.env import (
     TASKS_EXPIRE_DAYS_REACHED_INTERVAL,
     TASKS_RESET_USER_DATA_USAGE,
 )
+from app.dashboard import DashboardFiles
 from app.templates import render_template
 from . import __version__
 from .routes import api_router
@@ -123,17 +123,17 @@ async def main():
     if not DEBUG:
         app.mount(
             DASHBOARD_PATH,
-            StaticFiles(directory="dashboard/dist", html=True),
+            DashboardFiles(directory="dashboard/dist", html=True),
             name="dashboard",
         )
         app.mount(
             "/static/",
-            StaticFiles(directory="dashboard/dist/static"),
+            DashboardFiles(directory="dashboard/dist/static"),
             name="static",
         )
         app.mount(
             "/locales/",
-            StaticFiles(directory="dashboard/dist/locales"),
+            DashboardFiles(directory="dashboard/dist/locales"),
             name="locales",
         )
     scheduler.start()

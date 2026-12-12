@@ -12,105 +12,75 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@marzneshin/common/components";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Table } from "@tanstack/react-table"
+import { Table } from "@tanstack/react-table";
 import { useLocalStorage } from "@uidotdev/usehooks";
 import { useEntityTableContext } from "../contexts";
 
 export function DataTablePagination<TData>({ table }: { table: Table<TData> }) {
-    const { t } = useTranslation();
-    const { entityKey } = useEntityTableContext();
-    const [,setRowPerPageLocal] = useLocalStorage<number>(`marzneshin-table-row-per-page-${entityKey}`, 10);
+    const { t, i18n } = useTranslation();
+    const { entityKey, isLoading } = useEntityTableContext();
+    const [, setRowsPerPage] = useLocalStorage<number>(`marzneshin-table-row-per-page-${entityKey}`, 10);
+    const selectId = useId();
+    const { pageSize, pageIndex } = table.getState().pagination;
+    const total = table.getPageCount();
+    const buttons = [
+        { key: "first", icon: DoubleArrowLeftIcon, move: () => table.setPageIndex(0), enabled: table.getCanPreviousPage(), edge: true },
+        { key: "previous", icon: ChevronLeftIcon, move: table.previousPage, enabled: table.getCanPreviousPage() },
+        { key: "next", icon: ChevronRightIcon, move: table.nextPage, enabled: table.getCanNextPage() },
+        { key: "last", icon: DoubleArrowRightIcon, move: () => table.setPageIndex(total - 1), enabled: table.getCanNextPage(), edge: true },
+    ];
 
     return (
-        <div className="flex justify-between items-center p-2 w-full">
+        <div className="flex flex-wrap justify-between items-center gap-2 p-2 text-sm font-medium">
             {table.options.onRowSelectionChange && (
-                <div className="flex-1 text-sm text-muted-foreground">
-                    {table.getFilteredSelectedRowModel().rows.length} {"/"}
+                <div className="text-muted-foreground">
+                    {table.getFilteredSelectedRowModel().rows.length} /{" "}
                     {table.getFilteredRowModel().rows.length} {t("table.selected")}
                 </div>
             )}
-            <div className="flex justify-between items-center space-x-6 w-full lg:space-x-8">
-                <div className="flex items-center space-x-2">
-                    <label id="rows-per-page-label" htmlFor="rows-per-page-select" className="text-sm font-medium">
-                        {t("table.row-per-page")}
-                    </label>
-                    <Select
-                        value={`${table.getState().pagination.pageSize}`}
-                        onValueChange={(value) => {
-                            table.setPageSize(Number(value));
-                            table.setPageIndex(1);
-                            setRowPerPageLocal(Number(value));
-                        }}
-                        aria-labelledby="rows-per-page-label"
-                    >
-                        <SelectTrigger
-                            className="h-8 w-[70px]"
-                            aria-controls="rows-per-page-listbox"
-                            aria-labelledby="rows-per-page-label"
+            <div className="flex items-center gap-2">
+                <label htmlFor={selectId}>{t("table.row-per-page")}</label>
+                <Select
+                    value={String(pageSize)}
+                    onValueChange={(value) => {
+                        const size = Number(value);
+                        table.setPagination({ pageSize: size, pageIndex: 0 });
+                        setRowsPerPage(size);
+                    }}
+                >
+                    <SelectTrigger id={selectId} className="h-9 w-[76px]">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent side="top">
+                        {[10, 20, 50, 100].map(size => (
+                            <SelectItem key={size} value={String(size)}>{size}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full md:w-auto">
+                <span aria-live="polite">
+                    {!isLoading && total > 0 && t("table.page", {
+                        current: (pageIndex + 1).toLocaleString(i18n.language),
+                        total: total.toLocaleString(i18n.language),
+                    })}
+                </span>
+                <div className="flex items-center gap-1">
+                    {buttons.map(({ key, icon: Icon, move, enabled, edge }) => (
+                        <Button
+                            key={key}
+                            type="button"
+                            variant="outline"
+                            className={`p-0 size-9 ${edge ? "hidden lg:flex" : ""}`}
+                            onClick={move}
+                            disabled={isLoading || !enabled}
+                            aria-label={t(`table.${key}`)}
                         >
-                            <SelectValue placeholder={table.getState().pagination.pageSize} />
-                        </SelectTrigger>
-                        <SelectContent
-                            id="rows-per-page-listbox"
-                            side="top"
-                            aria-labelledby="rows-per-page-label"
-                        >
-                            {[10, 20, 50, 100].map((pageSize) => (
-                                <SelectItem
-                                    key={pageSize}
-                                    value={`${pageSize}`}
-                                    aria-selected={table.getState().pagination.pageSize === pageSize}
-                                >
-                                    {pageSize}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-                {(table.getPageCount() - 1) !== 0 &&
-                    <div className="flex justify-center items-center text-sm font-medium w-[100px]">
-                        Page {table.getState().pagination.pageIndex + 1} of{" "}
-                        {table.getPageCount() - 1}
-                    </div>
-                }
-                <div className="flex items-center space-x-2">
-                    <Button
-                        variant="outline"
-                        className="hidden p-0 w-8 h-8 lg:flex"
-                        onClick={() => table.setPageIndex(1)}
-                        disabled={!table.getCanPreviousPage()}
-                    >
-                        <span className="sr-only">Go to first page</span>
-                        <DoubleArrowLeftIcon className="w-4 h-4" />
-                    </Button>
-                    <Button
-                        variant="outline"
-                        className="p-0 w-8 h-8"
-                        onClick={() => table.previousPage()}
-                        disabled={!table.getCanPreviousPage()}
-                    >
-                        <span className="sr-only">Go to previous page</span>
-                        <ChevronLeftIcon className="w-4 h-4" />
-                    </Button>
-                    <Button
-                        variant="outline"
-                        className="p-0 w-8 h-8"
-                        onClick={() => table.nextPage()}
-                        disabled={!table.getCanNextPage()}
-                    >
-                        <span className="sr-only">Go to next page</span>
-                        <ChevronRightIcon className="w-4 h-4" />
-                    </Button>
-                    <Button
-                        variant="outline"
-                        className="hidden p-0 w-8 h-8 lg:flex"
-                        onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-                        disabled={!table.getCanNextPage()}
-                    >
-                        <span className="sr-only">Go to last page</span>
-                        <DoubleArrowRightIcon className="w-4 h-4" />
-                    </Button>
+                            <Icon className="size-4 rtl:rotate-180" />
+                        </Button>
+                    ))}
                 </div>
             </div>
         </div>

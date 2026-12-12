@@ -118,6 +118,6 @@ export const Route = createFileRoute("/_dashboard")({
             }
             setSudo(isSudo);
         }
-        return { isSudo };
+        return { isSudo, username: admin.username };
     },
 });

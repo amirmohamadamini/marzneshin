@@ -8,9 +8,10 @@ import english from "../../../public/locales/en.json";
 import { StatisticsPage } from "./index";
 import type { AdminStats, Overview } from "./overview.query";
 
-const isSudo = vi.hoisted(() => vi.fn());
-vi.mock("@marzneshin/modules/auth", () => ({
-    useAuth: (select: (state: { isSudo: () => boolean }) => boolean) => select({ isSudo }),
+const routeContext = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+    useRouteContext: routeContext,
 }));
 
 vi.mock("@marzneshin/common/utils", async (importOriginal) => ({
@@ -59,17 +60,19 @@ const globalOverview: Overview = {
 };
 
 async function renderStatistics(sudo: boolean) {
-    isSudo.mockReturnValue(sudo);
+    routeContext.mockReturnValue({ username: "test", isSudo: sudo });
     const queryClient = new QueryClient();
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: english } } });
-    render(
+    const panel = () => (
         <QueryClientProvider client={queryClient}>
             <I18nextProvider i18n={i18n}>
                 <StatisticsPage />
             </I18nextProvider>
-        </QueryClientProvider>,
+        </QueryClientProvider>
     );
+    const { rerender } = render(panel());
+    return () => rerender(panel());
 }
 
 describe("Statistics page", () => {
@@ -90,7 +93,9 @@ describe("Statistics page", () => {
         expect(adminRows()[0]).toHaveTextContent("Bob");
         expect(screen.getByText("bob-user")).toBeInTheDocument();
 
-        fireEvent.click(within(comparison).getByRole("button", { name: "Alice" }));
+        const owner = within(comparison).getByRole("button", { name: "Alice" });
+        owner.focus();
+        fireEvent.click(owner);
         await waitFor(() =>
             expect(fetch).toHaveBeenLastCalledWith(
                 "/system/stats/overview",
@@ -101,6 +106,8 @@ describe("Statistics page", () => {
         );
         expect(await screen.findByText("alice-user")).toBeInTheDocument();
         expect(screen.queryByText("bob-user")).not.toBeInTheDocument();
+        expect(owner).toHaveFocus();
+        expect(adminRows()[0]).toHaveTextContent("Bob");
         expect(screen.getByRole("combobox", { name: "Admin" })).toHaveValue("1");
         expect(screen.getByRole("button", { name: "Alice" })).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByRole("heading", { name: "Top nodes by traffic" })).toBeInTheDocument();
@@ -114,6 +121,48 @@ describe("Statistics page", () => {
                 }),
             ),
         );
+    });
+
+    it("retains the owner controls but masks previous metrics during a range change", async () => {
+        vi.mocked(fetch).mockResolvedValueOnce(aliceOverview).mockReturnValueOnce(new Promise(() => {}));
+        await renderStatistics(true);
+        await screen.findByText("alice-user");
+        fireEvent.click(screen.getByRole("button", { name: "30d" }));
+        expect(screen.getByRole("status")).toHaveTextContent("Loading statistics");
+        expect(screen.getByRole("option", { name: "Alice" })).toBeVisible();
+        expect(screen.queryByText("alice-user")).toBeNull();
+        expect(screen.queryByText("14")).toBeNull();
+        expect(screen.queryByText("35")).toBeNull();
+    });
+
+    it("reuses a fresh range on return but allows manual refresh", async () => {
+        vi.mocked(fetch).mockResolvedValue(globalOverview);
+        await renderStatistics(true);
+        await screen.findByText("bob-user");
+        fireEvent.click(screen.getByRole("button", { name: "30d" }));
+        await screen.findByText("bob-user");
+        fireEvent.click(screen.getByRole("button", { name: "7d" }));
+        expect(screen.getByText("bob-user")).toBeVisible();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh statistics" }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    });
+
+    it("isolates cached data and owner options on account and role changes", async () => {
+        vi.mocked(fetch).mockResolvedValueOnce(globalOverview).mockResolvedValueOnce(aliceOverview)
+            .mockReturnValueOnce(new Promise(() => {}));
+        const rerender = await renderStatistics(true);
+        await screen.findByText("bob-user");
+        routeContext.mockReturnValue({ username: "another", isSudo: true });
+        rerender();
+        expect(screen.queryByText("bob-user")).toBeNull();
+        expect(screen.queryByRole("option", { name: "Bob" })).toBeNull();
+        await screen.findByText("alice-user");
+        routeContext.mockReturnValue({ username: "another", isSudo: false });
+        rerender();
+        expect(screen.queryByText("alice-user")).toBeNull();
+        expect(screen.queryByRole("combobox")).toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(3);
     });
 
     it("shows user rankings and hides comparison, admin selection, and node rankings for regular admins", async () => {

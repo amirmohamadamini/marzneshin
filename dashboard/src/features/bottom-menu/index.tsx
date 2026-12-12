@@ -19,16 +19,22 @@ export const DashboardBottomMenu = ({ variant = "admin" }: { variant: "sudo-admi
         <nav className={cn("grid w-full items-center", variant === "admin" ? "grid-cols-3" : "grid-cols-6")}>
             {items.map((key) => {
                 const { title, icon, to } = dashboardNavigationItems[key];
+                const label = t(key, { defaultValue: title });
                 return (
                     <Button
                         key={key}
                         asChild
                         variant={isCurrentRouteActive(to) ? "default" : "ghost"}
-                        className="flex h-14 w-full min-w-0 flex-col gap-1 px-0 text-[10px] sm:text-xs"
+                        className="flex h-14 w-full min-w-0 flex-col gap-1 px-0 text-[11px] min-[380px]:text-xs"
                     >
-                        <Link to={to}>
+                        <Link to={to} aria-label={label}>
                             {icon}
-                            <span className="max-w-full truncate">{t(key, { defaultValue: title })}</span>
+                            {key === "statistics" && variant === "sudo-admin" ? (
+                                <>
+                                    <span className="min-[380px]:hidden">{t("statsShort")}</span>
+                                    <span className="hidden max-w-full truncate min-[380px]:block">{label}</span>
+                                </>
+                            ) : <span className="max-w-full truncate">{label}</span>}
                         </Link>
                     </Button>
                 );

@@ -22,21 +22,22 @@ export const HeaderMenu: FC = () => {
 
     const isDesktop = useScreenBreakpoint("md");
     const { isSudo } = useAuth();
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
 
     return (
-        <DropdownMenu>
+        <DropdownMenu dir={i18n.dir()}>
             <DropdownMenuTrigger asChild>
                 <Button
                     variant="secondary"
                     className="bg-gray-800 text-secondary dark:hover:bg-secondary-foreground dark:hover:text-secondary dark:text-secondary-foreground"
                     size="icon"
+                    aria-label={t("menu")}
                 >
                     <MenuIcon />
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-                <DropdownMenuLabel>Menu</DropdownMenuLabel>
+                <DropdownMenuLabel>{t("menu")}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {(!isDesktop && isSudo()) && (
                     <>

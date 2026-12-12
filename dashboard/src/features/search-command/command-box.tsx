@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useState, useEffect } from "react";
 import {
     CommandDialog,
@@ -12,6 +13,7 @@ import { CommandItems } from "./command-items";
 import { commandItems } from "./commands";
 
 export function CommandBox() {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const { isSudo } = useAuth();
 
@@ -28,15 +30,15 @@ export function CommandBox() {
 
     return (
         <>
-            <SearchBox onClick={() => setOpen(true)} />
-            <CommandDialog open={open} onOpenChange={setOpen}>
+            <SearchBox aria-expanded={open} onClick={() => setOpen(true)} />
+            <CommandDialog title={t("search")} open={open} onOpenChange={setOpen}>
                 <CommandInput
-                    placeholder="Type a command or search..."
+                    placeholder={t("search")}
                     className="focus:ring-0 ring-0 m-1 border-none"
                 />
                 <ScrollArea className="max-h-100">
                     <CommandList>
-                        <CommandEmpty>No results found.</CommandEmpty>
+                        <CommandEmpty>{t("table.no-result-found")}</CommandEmpty>
                         <CommandItems items={commandItems} isSudo={isSudo} setOpen={setOpen} />
                     </CommandList>
                 </ScrollArea>

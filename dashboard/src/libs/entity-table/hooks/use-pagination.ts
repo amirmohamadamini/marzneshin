@@ -5,7 +5,7 @@ export function usePagination({ entityKey}: { entityKey: string }) {
     const [rowPerPageLocal] = useLocalStorage<number>(`marzneshin-table-row-per-page-${entityKey}`, 10);
     const [pagination, setPagination] = useState({
         pageSize: rowPerPageLocal,
-        pageIndex: 1,
+        pageIndex: 0,
     });
     const { pageSize, pageIndex } = pagination;
 

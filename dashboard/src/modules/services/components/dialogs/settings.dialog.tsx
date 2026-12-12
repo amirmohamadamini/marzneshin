@@ -28,7 +28,7 @@ export const ServiceSettingsDialog: FC<ServicecSettingsDialogProps> = ({
   const { t } = useTranslation();
 
   return (
-    <SettingsDialog open={open} onClose={onClose} onOpenChange={onOpenChange}>
+    <SettingsDialog description={entity?.name} open={open} onClose={onClose} onOpenChange={onOpenChange}>
       <Tabs className="my-3 w-full h-full" defaultValue="inbounds">
         <TabsList className="w-full">
           <TabsTrigger className="w-full" value="inbounds">

@@ -12,6 +12,16 @@ import {
 } from "@marzneshin/common/components"
 import { useTranslation } from "react-i18next"
 
+const columnLabels: Record<string, string> = {
+    is_sudo: "sudo",
+    owner_username: "owner",
+    expire: "page.users.expire_date",
+    expire_date: "page.users.expire_date",
+    expire_strategy: "page.users.expire_method",
+    used_traffic: "page.users.used_traffic",
+    usage_coefficient: "page.nodes.usage_coefficient",
+};
+
 interface DataTableViewOptionsProps<TData> {
     table: Table<TData>
 }
@@ -25,9 +35,9 @@ export function DataTableViewOptions<TData>({
             <DropdownMenuTrigger asChild>
                 <Button
                     variant="outline"
-                    className="ml-auto mr-2 lg:flex"
+                    className="ms-auto me-2 lg:flex"
                 >
-                    <MixerHorizontalIcon className="mr-2 w-4 h-4" />
+                    <MixerHorizontalIcon className="me-2 w-4 h-4" />
                     {t('view')}
                 </Button>
             </DropdownMenuTrigger>
@@ -48,7 +58,9 @@ export function DataTableViewOptions<TData>({
                                 checked={column.getIsVisible()}
                                 onCheckedChange={(value) => column.toggleVisibility(!!value)}
                             >
-                                {column.id.replace('_', ' ')}
+                                {t(columnLabels[column.id] ?? column.id, {
+                                    defaultValue: column.id.replace(/_/g, " "),
+                                })}
                             </DropdownMenuCheckboxItem>
                         )
                     })}

@@ -29,7 +29,7 @@ export const columns = (actions: ColumnActions<ServiceType>): ColumnDef<ServiceT
         id: "actions",
         cell: ({ row }) => {
             return (
-                <NoPropogationButton row={row} actions={actions}>
+                <NoPropogationButton>
                     <DataTableActionsCell {...actions} row={row} />
                 </NoPropogationButton>
             );

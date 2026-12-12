@@ -36,7 +36,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
         {children}
         {arrowDir === "right" ?
             <ChevronRight className="ml-auto size-4" /> :
-            <ChevronLeft className="mr-auto size-4" />}
+            <ChevronLeft className="me-auto size-4 rtl:rotate-180" />}
     </DropdownMenuPrimitive.SubTrigger>
 ))
 DropdownMenuSubTrigger.displayName =

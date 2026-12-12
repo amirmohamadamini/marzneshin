@@ -114,6 +114,8 @@ The Statistics page and traffic optimizations use existing records. No schema or
 
 To return, stop the v0.8.1 panel and pause other writers. Confirm the revision and database integrity, then follow the rollback steps above with your saved v0.8.0 panel image and the **current healthy database**. Do not run an Alembic downgrade or restore an older snapshot over newer traffic. Compare user totals, hourly usage and notification settings after restart. The Statistics page is unavailable on v0.8.0.
 
+Save any edits before switching panel versions. Configure reverse proxies to revalidate dashboard HTML and preserve locale query strings. Only content-hashed static files should be cached as immutable. If possible, retain the previous build’s hashed assets during a rolling upgrade. When a tab cannot load a file, check connectivity and save any edits before reloading. Older tabs may lack the reload prompt.
+
 After switching panel versions, reload open dashboard tabs so they use the matching JavaScript bundle. If Statistics shows keys such as `stats.range7`, force a full browser reload and check that your proxy serves the current `/locales/` files. Start at Home if a saved Statistics link no longer opens. Sign in with an existing admin and verify that the Users table and available menus match that account’s permissions.
 
 ## Future updates

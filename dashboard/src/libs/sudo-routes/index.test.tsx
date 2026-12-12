@@ -68,6 +68,14 @@ describe("sudo dashboard access", () => {
         vi.mocked(queryClient.clear).mockClear();
     });
 
+    it("clears cached data and role on logout, including a same-account login", () => {
+        const auth = useAuth.getState();
+        auth.setSudo(true);
+        auth.removeAuthToken();
+        expect(auth.isSudo()).toBe(false);
+        expect(queryClient.clear).toHaveBeenCalledTimes(1);
+    });
+
     it("waits for the validated sudo role and loads the page with one request", async () => {
         let confirmAdmin!: (admin: { is_sudo: boolean }) => void;
         vi.mocked(fetch).mockReturnValue(new Promise((resolve) => {

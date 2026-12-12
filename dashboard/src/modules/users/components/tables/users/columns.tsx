@@ -86,8 +86,9 @@ export const columns = (actions: ColumnActions<UserType>): ColumnDefWithSudoRole
     {
         id: "actions",
         cell: ({ row }) => (
-            <NoPropogationButton row={row} actions={actions}>
+            <NoPropogationButton>
                 <CopyToClipboardButton
+                    ariaLabel={`${i18n.t("copy")} ${i18n.t("subscription_link")} ${row.original.username}`}
                     text={getSubscriptionLink(row.original.subscription_url)}
                     successMessage={i18n.t(
                         "page.users.settings.subscription_link.copied",

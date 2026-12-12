@@ -1,3 +1,4 @@
+import screens from './screens.json';
 import tailwindcssAnimate from 'tailwindcss-animate';
 import tailwindcssForm from '@tailwindcss/forms';
 import tailwindcssAspectRatio from '@tailwindcss/aspect-ratio';
@@ -16,12 +17,7 @@ const config = {
     ],
     prefix: "",
     theme: {
-        screens: {
-            'sm': '0',
-            'md': '768px',
-            'lg': '1024px',
-            'xl': '1280px',
-        },
+        screens,
         container: {
             center: true,
             padding: "2rem",

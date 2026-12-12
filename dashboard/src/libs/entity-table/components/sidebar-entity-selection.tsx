@@ -1,6 +1,5 @@
 import {
     ToggleGroup, ToggleGroupItem,
-    Table, TableHeader, TableRow, TableBody, TableHead,
     ScrollArea, Button,
 } from "@marzneshin/common/components";
 import { useScreenBreakpoint } from "@marzneshin/common/hooks";
@@ -27,46 +26,47 @@ export const SidebarEntitySelection = () => {
     const scrollBarHeight = (table.getState().pagination.pageSize <= 10 && isDesktop) ? "max-h-[45rem]" : "max-h-[20rem]"
     const { t } = useTranslation();
 
+    function selectInbound(id?: string) {
+        table.setPageIndex(0);
+        setSidebarEntityId(id);
+    }
+
     return (
-        <Table className="w-full">
-            <TableHeader>
-                <TableRow>
-                    <TableHead className="hstack justify-between items-center">
-                        {t("inbounds")}
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="p-1"
-                            onMouseDown={() => setSidebarEntityId(undefined)}
-                        >
-                            {t('deselect')}
-                        </Button>
-                    </TableHead>
-                </TableRow>
-            </TableHeader>
-            <TableBody>
-                <ToggleGroup
-                    type="single"
-                    onValueChange={(value) => setSidebarEntityId(value === "" ? undefined : value)}
-                    defaultValue={String(sidebarEntityId)}
+        <div className="w-full">
+            <div className="hstack h-12 border-b px-4 justify-between items-center text-sm text-muted-foreground">
+                {t("inbounds")}
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="p-1"
+                    onClick={() => selectInbound()}
                 >
-                    <ScrollArea className={cn("flex flex-col justify-start p-1 gap-3 h-full w-full", scrollBarHeight)}>
-                        {sidebarEntities.map((entity: any) => (
-                            <ToggleGroupItem
-                                className="px-0 w-full h-30"
-                                value={String(entity.id)}
-                                key={String(entity.id)}
-                                id={String(entity.id)}>
-                                <SidebarEntityCard
-                                    {...sidebarCardProps}
-                                    entity={entity}
-                                    checked={sidebarEntityId === String(entity.id)}
-                                />
-                            </ToggleGroupItem>
-                        ))}
-                    </ScrollArea>
-                </ToggleGroup>
-            </TableBody>
-        </Table>
+                    {t("deselect")}
+                </Button>
+            </div>
+            <ToggleGroup
+                type="single"
+                aria-label={t("inbounds")}
+                onValueChange={(value) => selectInbound(value || undefined)}
+                value={sidebarEntityId ?? ""}
+            >
+                <ScrollArea className={cn("flex flex-col justify-start p-1 gap-3 h-full w-full", scrollBarHeight)}>
+                    {sidebarEntities.map((entity: any) => (
+                        <ToggleGroupItem
+                            className="px-0 w-full h-auto"
+                            value={String(entity.id)}
+                            key={entity.id}
+                        >
+                            <SidebarEntityCard
+                                {...sidebarCardProps}
+                                entity={entity}
+                                checked={sidebarEntityId === String(entity.id)}
+                            />
+                        </ToggleGroupItem>
+                    ))}
+                </ScrollArea>
+            </ToggleGroup>
+        </div>
     )
 }

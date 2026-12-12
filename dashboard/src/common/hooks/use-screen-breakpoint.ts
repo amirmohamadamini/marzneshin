@@ -1,23 +1,16 @@
-import resolveConfig from "tailwindcss/resolveConfig";
+import { useMemo, useSyncExternalStore } from "react";
+import screens from "../../../screens.json";
 
-//@ts-expect-error
-import tailwindConfig from "@marzneshin/../tailwind.config.js";
-import { useEffect, useState } from 'react';
-
-const fullConfig = resolveConfig(tailwindConfig);
-const {
-    theme: { screens },
-} = fullConfig;
-
-export const useScreenBreakpoint = (query: keyof typeof screens): boolean => {
-    const mediaQuery = `(min-width: ${screens[query]})`;
-    const matchQueryList = window.matchMedia(mediaQuery);
-    const [isMatch, setMatch] = useState<boolean>(false);
-    const onChange = (e: MediaQueryListEvent) => setMatch(e.matches);
-    useEffect(() => {
-        setMatch(matchQueryList.matches);
-        matchQueryList.addEventListener("change", onChange);
-        return () => matchQueryList.removeEventListener("change", onChange);
-    }, [query, matchQueryList]);
-    return isMatch;
+export function useScreenBreakpoint(query: keyof typeof screens): boolean {
+    const media = useMemo(() => {
+        const list = window.matchMedia(`(min-width: ${screens[query]})`);
+        return {
+            subscribe(notify: () => void) {
+                list.addEventListener("change", notify);
+                return () => list.removeEventListener("change", notify);
+            },
+            matches: () => list.matches,
+        };
+    }, [query]);
+    return useSyncExternalStore(media.subscribe, media.matches);
 }

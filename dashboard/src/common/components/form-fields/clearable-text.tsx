@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import {
     Button,
     FormControl,
@@ -59,7 +60,7 @@ export const ClearableTextField = ({
                                 className="absolute hover:fg-destructive-background right-1 top-1/2 -translate-y-1/2 h-7"
                             >
                                 <X className="h-4 w-4 " />
-                                <span className="sr-only">Clear</span>
+                                <span className="sr-only"><Trans i18nKey="clear" /></span>
                             </Button>
                         </div>
                     </FormControl>

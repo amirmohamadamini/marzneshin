@@ -1,4 +1,6 @@
 import {
+    BarChart3,
+    Home,
     UsersIcon,
     ServerIcon,
     BoxIcon,
@@ -24,6 +26,8 @@ export const commandItems: CommandGroupConfig[] = [
     {
         group: "Pages",
         items: [
+            { icon: Home, label: "home", path: "/", sudo: false },
+            { icon: BarChart3, label: "statistics", path: "/statistics", sudo: false },
             {
                 icon: UsersIcon,
                 label: "users",

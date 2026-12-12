@@ -31,7 +31,7 @@ export const NodesSettingsDialog: FC<NodesSettingsDialogProps> = ({
     const { t } = useTranslation();
 
     return (
-        <SettingsDialog open={open} onClose={onClose} onOpenChange={onOpenChange}>
+        <SettingsDialog description={entity?.name} open={open} onClose={onClose} onOpenChange={onOpenChange}>
             <Tabs defaultValue="config">
                 <TabsList className="w-full">
                     <TabsTrigger className="w-full" value="config">{t("config")}</TabsTrigger>

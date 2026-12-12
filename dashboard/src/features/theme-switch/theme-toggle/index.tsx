@@ -3,27 +3,16 @@ import {
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
-    DropdownMenuItem,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuPortal,
 } from "@marzneshin/common/components";
 import { useTheme, Theme } from "../theme-provider";
 import { useTranslation } from "react-i18next";
-import { cn } from "@marzneshin/common/utils";
-
-const ThemeItem = ({ schema }: { schema: Theme }) => {
-    const { theme, setTheme } = useTheme();
-    const { t } = useTranslation();
-    return (
-        <DropdownMenuItem
-            className={cn({ "bg-primary text-secondary": theme === schema })}
-            onMouseDown={() => setTheme(schema)}>
-            {t(schema)}
-        </DropdownMenuItem>
-    );
-}
 
 export function ThemeToggle() {
     const { t } = useTranslation();
+    const { theme, setTheme } = useTheme();
 
     return (
         <DropdownMenuSub>
@@ -38,9 +27,11 @@ export function ThemeToggle() {
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
                 <DropdownMenuSubContent className="space-y-1">
-                    <ThemeItem schema="system" />
-                    <ThemeItem schema="light" />
-                    <ThemeItem schema="dark" />
+                    <DropdownMenuRadioGroup value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+                        {["system", "light", "dark"].map((value) => (
+                            <DropdownMenuRadioItem key={value} value={value}>{t(value)}</DropdownMenuRadioItem>
+                        ))}
+                    </DropdownMenuRadioGroup>
                 </DropdownMenuSubContent>
             </DropdownMenuPortal>
         </DropdownMenuSub>

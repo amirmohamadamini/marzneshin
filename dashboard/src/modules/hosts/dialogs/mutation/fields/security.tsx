@@ -46,7 +46,7 @@ export const SecurityFields = () => {
                                 </SelectTrigger>
                             </FormControl>
                             <SelectContent>
-                                <SelectItem value="none">None</SelectItem>
+                                <SelectItem value="none">{t("none")}</SelectItem>
                                 <SelectItem value="tls">TLS</SelectItem>
                                 <SelectItem value="inbound_default">
                                     Inbound Default

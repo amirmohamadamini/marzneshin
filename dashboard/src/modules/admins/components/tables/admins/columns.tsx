@@ -47,7 +47,7 @@ export const columns = (actions: ColumnActions<AdminType>): ColumnDef<AdminType,
     {
         id: "actions",
         cell: ({ row }) => (
-            <NoPropogationButton row={row} actions={actions}>
+            <NoPropogationButton>
                 <DataTableActionsCell {...actions} row={row} />
             </NoPropogationButton>
         ),

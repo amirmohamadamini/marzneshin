@@ -55,13 +55,13 @@ export function SelectableEntityTable<T extends { id: number }>({
         parentEntityId,
         entityKey,
         {
-            page: pageIndex,
+            page: pageIndex + 1,
             size: pageSize,
         },
         columnPrimaryFilter.columnFilters,
         {
             sortBy: sorting.sorting[0]?.id || "created_at",
-            desc: sorting.sorting[0]?.desc || true,
+            desc: sorting.sorting[0]?.desc ?? true,
         },
         { filters: filters.columnsFilter }
     ];

@@ -46,7 +46,7 @@ export const useEntityTable = <TData, TValue>({
         columns,
         manualPagination: true,
         manualSorting,
-        pageCount: data.pageCount + 1,
+        pageCount: data.pageCount,
         autoResetPageIndex: false,
         onPaginationChange,
         onSortingChange: sorting.setSorting,
@@ -58,7 +58,7 @@ export const useEntityTable = <TData, TValue>({
         state: {
             sorting: sorting.sorting,
             columnVisibility: visibility.columnVisibility,
-            pagination: { pageIndex: pageIndex - 1, pageSize: pageSize },
+            pagination: { pageIndex, pageSize },
             rowSelection: rowSelection ? rowSelection.selectedRow : {},
         },
     });

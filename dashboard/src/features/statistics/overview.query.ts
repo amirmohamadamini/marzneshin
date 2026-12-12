@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { fetch } from "@marzneshin/common/utils";
 
 export type AdminStats = {
@@ -20,15 +20,17 @@ export type Overview = {
     nodes: { id: number | null; name: string | null; traffic: number }[];
 };
 
-export function useOverview(days: number, adminId: number | undefined, sudo: boolean) {
+export function useOverview(username: string, sudo: boolean, days: number, adminId?: number) {
     return useQuery({
-        queryKey: ["system", "stats", "overview", sudo, days, adminId],
+        queryKey: ["system", "stats", "overview", username, sudo, days, adminId],
         queryFn: ({ signal }) =>
             fetch<Overview>("/system/stats/overview", {
                 query: { days, admin_id: adminId },
                 signal,
             }),
-        gcTime: 0,
+        staleTime: 15_000,
+        gcTime: 60_000,
+        placeholderData: keepPreviousData,
         retry: false,
     });
 }

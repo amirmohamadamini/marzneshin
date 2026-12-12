@@ -23,7 +23,7 @@ export const CommandItems: FC<CommandItemsProps> = ({ items, isSudo, setOpen }) 
         <>
             {items.map((group: CommandGroupConfig, groupIndex: number) => (
                 <React.Fragment key={group.group}>
-                    <CommandGroup heading={group.group}>
+                    <CommandGroup heading={t(group.group.toLowerCase())}>
                         {group.items.map((item: CommandItemConfig) => (
                             (!item.sudo || isSudo()) && (
                                 <CommandItem
@@ -33,7 +33,7 @@ export const CommandItems: FC<CommandItemsProps> = ({ items, isSudo, setOpen }) 
                                         setOpen(false);
                                     }}
                                 >
-                                    <item.icon className="mr-2 size-4" />
+                                    <item.icon className="me-2 size-4" />
                                     <span>{t(item.label)}</span>
                                 </CommandItem>
                             )

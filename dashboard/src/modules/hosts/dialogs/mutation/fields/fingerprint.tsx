@@ -30,7 +30,7 @@ export const FingerprintField = () => {
 							</SelectTrigger>
 						</FormControl>
 						<SelectContent>
-							<SelectItem value="none">None</SelectItem>
+							<SelectItem value="none">{t("none")}</SelectItem>
 							<SelectItem value="chrome">Chrome</SelectItem>
 							<SelectItem value="firefox">Firefox</SelectItem>
 							<SelectItem value="safari">Safari</SelectItem>
@@ -39,8 +39,8 @@ export const FingerprintField = () => {
 							<SelectItem value="edge">Edge</SelectItem>
 							<SelectItem value="360">360</SelectItem>
 							<SelectItem value="qq">qq</SelectItem>
-							<SelectItem value="random">Random</SelectItem>
-							<SelectItem value="randomized">Randomized</SelectItem>
+							<SelectItem value="random">{t("random")}</SelectItem>
+							<SelectItem value="randomized">{t("randomized")}</SelectItem>
 						</SelectContent>
 					</Select>
 					<FormMessage />

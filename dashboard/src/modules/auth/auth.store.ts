@@ -1,4 +1,4 @@
-import { fetch } from '@marzneshin/common/utils';
+import { fetch, queryClient } from '@marzneshin/common/utils';
 import type { AdminType } from '@marzneshin/modules/admins/types';
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
@@ -38,6 +38,8 @@ export const useAuth = create(
         },
         removeAuthToken: () => {
             localStorage.removeItem('token');
+            localStorage.removeItem('is-sudo');
+            queryClient.clear();
         },
     }))
 )
