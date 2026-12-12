@@ -48,7 +48,7 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
         atexit.unregister(self._channel.close)
         self._monitor_task.cancel()
         await asyncio.gather(self._monitor_task, return_exceptions=True)
-        await self._stop_stream()
+        await self._disconnect()
         self._channel.close()
 
     async def _monitor_channel(self):
@@ -56,7 +56,7 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
             try:
                 await asyncio.wait_for(self._channel.__connect__(), timeout=2)
             except Exception as exc:
-                await self._stop_stream()
+                await self._disconnect()
                 self._sync_failed("connection", exc)
             else:
                 try:
@@ -68,7 +68,7 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
     async def _stream_user_updates(self):
         async with self._stub.SyncUsers.open() as stream:
             while True:
-                user_update = await self._updates_queue.get()
+                user_update = await self._next_update()
                 user = user_update["user"]
                 await stream.send_message(
                     UserData(

@@ -17,13 +17,15 @@ from sqlalchemy import (
     UniqueConstraint,
     JSON,
     and_,
+    event,
+    inspect,
     func,
     select,
     Text,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.orderinglist import ordering_list
-from sqlalchemy.orm import relationship, column_property
+from sqlalchemy.orm import relationship, column_property, mapped_column
 from sqlalchemy.sql.expression import text
 
 from app.config.env import SUBSCRIPTION_URL_PREFIX
@@ -197,8 +199,9 @@ class User(Base):
     username = Column(String(32), unique=True, index=True)
     key = Column(String(64), unique=True)
     activated = Column(Boolean, nullable=False, default=True)
-    enabled = Column(
+    enabled = mapped_column(
         Boolean,
+        active_history=True,
         nullable=False,
         default=True,
         server_default=sqlalchemy.sql.true(),
@@ -222,7 +225,17 @@ class User(Base):
         viewonly=True,
         distinct_target_key=True,
     )
-    used_traffic = Column(BigInteger, default=0)
+    protected_from_cleanup = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=sqlalchemy.sql.false(),
+    )
+    disabled_since = Column(DateTime)
+    # MySQL evaluates SET left to right. The recorder must see the old
+    # counter when it tests for a crossing of the individual data limit.
+    limited_since = Column(DateTime)
+    used_traffic = mapped_column(BigInteger, default=0, active_history=True)
     lifetime_used_traffic = Column(
         BigInteger, default=0, server_default="0", nullable=False
     )
@@ -232,7 +245,7 @@ class User(Base):
         back_populates="user",
         cascade="all,delete,delete-orphan",
     )
-    data_limit = Column(BigInteger)
+    data_limit = mapped_column(BigInteger, active_history=True)
     data_limit_reset_strategy = Column(
         Enum(UserDataUsageResetStrategy, name="userdatalimitresetstrategy"),
         nullable=False,
@@ -331,6 +344,38 @@ class User(Base):
     @hybrid_property
     def owner_username(self):
         return self.admin.username if self.admin else None
+
+
+@event.listens_for(User, "before_insert")
+def _initial_cleanup_dates(mapper, connection, user):
+    now = datetime.utcnow()
+    if user.enabled is False:
+        user.disabled_since = user.disabled_since or now
+    if (
+        user.data_limit is not None
+        and (user.used_traffic or 0) >= user.data_limit
+    ):
+        user.limited_since = user.limited_since or now
+
+
+@event.listens_for(User, "before_update")
+def _track_cleanup_dates(mapper, connection, user):
+    # activated also changes on quota suspension and expiry. Neither should
+    # start the clock for explicitly disabled users.
+    attrs = inspect(user).attrs
+    if attrs.enabled.history.has_changes():
+        user.disabled_since = None if user.enabled else datetime.utcnow()
+
+    limit = attrs.data_limit.history
+    usage = attrs.used_traffic.history
+    if not (limit.has_changes() or usage.has_changes()):
+        return
+    old_limit = limit.deleted[0] if limit.deleted else user.data_limit
+    old_usage = usage.deleted[0] if usage.deleted else user.used_traffic
+    if user.data_limit is None or (user.used_traffic or 0) < user.data_limit:
+        user.limited_since = None
+    elif old_limit is None or (old_usage or 0) < old_limit:
+        user.limited_since = datetime.utcnow()
 
 
 class Backend(Base):

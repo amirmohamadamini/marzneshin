@@ -49,6 +49,26 @@ async def remove_user(user: "DBUser"):
             )
 
 
+CLEANUP_SYNC_TIMEOUT = 5
+
+
+async def sync_removed_users(node_ids: set[int]) -> int:
+    """Return the number of affected nodes awaiting a post-commit snapshot."""
+
+    async def sync(node_id):
+        node = marznode.nodes.get(node_id)
+        if node is None:
+            return False
+        return await asyncio.wait_for(
+            node.sync_after_cleanup(), timeout=CLEANUP_SYNC_TIMEOUT
+        )
+
+    results = await asyncio.gather(
+        *(sync(node_id) for node_id in node_ids), return_exceptions=True
+    )
+    return sum(result is not True for result in results)
+
+
 async def remove_node(node_id: int):
     if node_id in marznode.nodes:
         await marznode.nodes[node_id].stop()
@@ -76,4 +96,4 @@ async def add_node(db_node, certificate):
     marznode.nodes[db_node.id] = node
 
 
-__all__ = ["update_user", "add_node", "remove_node"]
+__all__ = ["sync_removed_users", "update_user", "add_node", "remove_node"]

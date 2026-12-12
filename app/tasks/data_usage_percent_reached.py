@@ -16,7 +16,7 @@ _USAGE_CHECK_BATCH_SIZE = 300
 
 
 def usage_notifications(
-    db: Session, users_usage: list, recorded_at
+    db: Session, users_usage: dict[int, int], recorded_at
 ) -> list[UserResponse]:
     """Prepare notifications for users crossing the usage threshold."""
 
@@ -28,13 +28,10 @@ def usage_notifications(
         return []
 
     notifications = []
-    users_usage_dict = {user["id"]: user["value"] for user in users_usage}
 
     # The projected usage is for notification payloads. The recorder writes it.
     with db.no_autoflush:
-        for batch in batched(
-            users_usage_dict.items(), _USAGE_CHECK_BATCH_SIZE
-        ):
+        for batch in batched(users_usage.items(), _USAGE_CHECK_BATCH_SIZE):
             increases = dict(batch)
             case_stmt = case(
                 *[

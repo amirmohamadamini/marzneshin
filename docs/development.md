@@ -143,3 +143,16 @@ A sudo admin can edit quotas under **Admins → choose an admin → Quota**. Sud
 - The default traffic warning is 80% including reservations. Configure a notification channel for delivery. The warning can fire again after usage drops below the threshold.
 
 See [migration and rollback](migration.md#development-builds-after-v081) before changing versions.
+
+## Manual user cleanup
+
+Sudo admins can preview and remove users from **Settings → Cleanup**. Select a status and a duration of 1–120 calendar months in UTC, optionally restricting by owner or service. The default is disabled for over six months. Disabled and traffic-limited dates track continuous status since an observed transition. Expiration uses the fixed expiration date. Accounts paused by admin quotas, protected users and accounts configured for automatic traffic resets are excluded. Individual deletion remains separate.
+
+Use **All statuses** with one specific admin to include active accounts. Leave the service filter empty to match every eligible user of that admin. Export the preview for review. The CSV is not a restorable backup.
+
+- `POST /api/cleanup/preview` accepts `status`, `months`, `admin_id` and `service_id`. For `all`, set `months` to null and provide the owner ID. The response includes up to 2,000 eligible users ordered by ID and a signed preview valid for five minutes.
+- `POST /api/cleanup/execute` accepts the same `filters`, the preview `token`, 1–200 distinct selected `ids` and `confirm_count`. The `all` filter also requires the exact owner username in `confirm_admin`. Refresh the preview after each batch or on HTTP 409. A changed selection aborts the whole batch.
+- Removal clears usernames and marks accounts removed, then requests node removal. Existing traffic counters are retained. The operation has no panel undo. The response includes the number of nodes still awaiting synchronization in `pending_nodes`. Check connectivity before assuming access has been revoked on those nodes. No scheduled retention or history pruning is enabled.
+- The legacy `DELETE /api/users/expired` endpoint keeps its existing permissions, owner scope and seconds-based duration. It shares the exclusions, transactional checks and node removal logic. It does not use the interactive confirmation flow.
+
+Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py` with Docker and PyMySQL to exercise races on a temporary MariaDB instance. This test provisions its own database.

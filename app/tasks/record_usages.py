@@ -318,17 +318,42 @@ def _write_usage(db, batches, now, recover):
         )
     if not totals:
         return []
-    changes = [{"id": uid, "value": value} for uid, value in totals.items()]
-    notifications = usage_notifications(db, changes, now)
-    stmt = update(User).values(
-        used_traffic=case(
-            (User.traffic_reset_at > now, User.used_traffic),
-            else_=User.used_traffic + bindparam("value"),
-        ),
-        lifetime_used_traffic=User.lifetime_used_traffic + bindparam("value"),
-        online_at=case((User.online_at > now, User.online_at), else_=now),
+    notifications = usage_notifications(db, totals, now)
+    # MySQL evaluates assignments left-to-right. Check the original counter
+    # before incrementing it, even when replaying a previously saved sample.
+    crossing = and_(
+        User.used_traffic < User.data_limit,
+        User.used_traffic + bindparam("value") >= User.data_limit,
+        (User.traffic_reset_at.is_(None) | (User.traffic_reset_at <= now)),
     )
-    db.execute(stmt, changes, execution_options={"synchronize_session": None})
+    stmt = (
+        update(User.__table__)
+        .where(User.id == bindparam("uid"))
+        .ordered_values(
+            (
+                User.limited_since,
+                case((crossing, datetime.utcnow()), else_=User.limited_since),
+            ),
+            (
+                User.used_traffic,
+                case(
+                    (User.traffic_reset_at > now, User.used_traffic),
+                    else_=User.used_traffic + bindparam("value"),
+                ),
+            ),
+            (
+                User.lifetime_used_traffic,
+                User.lifetime_used_traffic + bindparam("value"),
+            ),
+            (
+                User.online_at,
+                case((User.online_at > now, User.online_at), else_=now),
+            ),
+        )
+    )
+    db.connection().execute(
+        stmt, [{"uid": uid, "value": value} for uid, value in totals.items()]
+    )
     return notifications
 
 

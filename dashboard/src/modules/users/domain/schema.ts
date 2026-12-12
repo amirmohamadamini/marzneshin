@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DATA_LIMIT_METRIC } from "@marzneshin/modules/users";
 
 export const UserSchema = z.object({
+    protected_from_cleanup: z.boolean().optional(),
     username: z.string().min(1, { message: "Username is required" }),
     note: z.string().nullable(),
     data_limit: z

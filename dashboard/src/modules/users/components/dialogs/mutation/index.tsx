@@ -20,6 +20,7 @@ import {
     type UserMutationType,
 } from "@marzneshin/modules/users";
 import { ServicesField } from "@marzneshin/modules/services";
+import { useAuth } from "@marzneshin/modules/auth";
 import { NoteField } from "./fields";
 import { type MutationDialogProps, useMutationDialog } from "@marzneshin/common/hooks";
 import { DataLimitFields, ExpirationMethodFields } from "./sections";
@@ -29,6 +30,7 @@ export const UsersMutationDialog: FC<MutationDialogProps<UserMutationType>> = ({
     onClose,
 }) => {
     const { t } = useTranslation();
+    const sudo = useAuth().isSudo();
     const defaultValue = useMemo(
         () => ({
             service_ids: [],
@@ -49,8 +51,9 @@ export const UsersMutationDialog: FC<MutationDialogProps<UserMutationType>> = ({
         updateMutation: useUsersUpdateMutation(),
         schema: UserSchema,
         defaultValue,
-        loadFormtter: (d) => ({
+        loadFormtter: ({ protected_from_cleanup, ...d }) => ({
             ...d,
+            ...(sudo && { protected_from_cleanup }),
             data_limit: (d.data_limit ? d.data_limit : 0) / DATA_LIMIT_METRIC,
         }),
     });
@@ -77,6 +80,12 @@ export const UsersMutationDialog: FC<MutationDialogProps<UserMutationType>> = ({
                                     <ExpirationMethodFields entity={entity} />
                                     <Separator />
                                     <NoteField />
+                                    {sudo && (
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input type="checkbox" {...form.register("protected_from_cleanup")} />
+                                            {t("cleanup.protect")}
+                                        </label>
+                                    )}
                                 </div>
                                 <VStack>
                                     <ServicesField />

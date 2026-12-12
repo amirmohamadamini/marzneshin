@@ -697,3 +697,38 @@ def test_blocked_sample_does_not_stop_other_nodes(recorder_db, monkeypatch):
         assert db.get(PendingUsage, 11).raw == 7
         assert db.get(PendingUsage, 12) is None
         assert db.get(User, 1).used_traffic == 9
+
+
+def test_cleanup_limit_date_starts_only_on_crossing(recorder_db):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        db.add(
+            User(
+                id=1,
+                username="sample",
+                key="key",
+                data_limit=10,
+                used_traffic=6,
+            )
+        )
+        db.commit()
+
+    def charge(amount):
+        asyncio.run(
+            record_usages.get_users_stats(11, make_node(1, [(1, amount)]))
+        )
+        asyncio.run(record_usages.drain_pending_usage())
+        with Session(engine) as db:
+            return db.get(User, 1).limited_since
+
+    assert charge(3) is None
+    crossing = charge(1)
+    assert crossing is not None
+    assert charge(5) == crossing
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        user.used_traffic = 0
+        user.traffic_reset_at = datetime.utcnow()
+        db.commit()
+        assert user.limited_since is None

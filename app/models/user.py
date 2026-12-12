@@ -49,7 +49,7 @@ class User(BaseModel):
             ),
         ]
         | None
-    ) = (None,)
+    ) = None
     activation_deadline: datetime | None = Field(None)
     key: str = Field(default_factory=lambda: secrets.token_hex(16))
     data_limit: int | None = Field(
@@ -96,6 +96,7 @@ class User(BaseModel):
 
 
 class UserCreate(User):
+    protected_from_cleanup: bool = False
     service_ids: list[int] = Field([])
     model_config = ConfigDict(
         json_schema_extra={
@@ -114,6 +115,7 @@ class UserCreate(User):
 
 
 class UserModify(UserCreate):
+    protected_from_cleanup: bool | None = None
     service_ids: list[int] | None = Field(None)
     data_limit_reset_strategy: UserDataUsageResetStrategy | None = Field(None)
     expire_strategy: UserExpireStrategy | None = Field(None)
@@ -133,6 +135,9 @@ class UserModify(UserCreate):
 
 
 class UserResponse(User):
+    protected_from_cleanup: bool = False
+    disabled_since: datetime | None = None
+    limited_since: datetime | None = None
     id: int
     activated: bool
     is_active: bool

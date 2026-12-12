@@ -765,6 +765,7 @@ def create_user(
         .filter(Service.id.in_(service_ids))
         .all(),  # user.services,
         data_limit=(user.data_limit or None),
+        protected_from_cleanup=user.protected_from_cleanup,
         admin=admin,
         data_limit_reset_strategy=user.data_limit_reset_strategy,
         note=user.note,
@@ -791,6 +792,9 @@ def update_user(
     allowed_services: list | None = None,
 ):
     guard = quotas.before_change(db, dbuser.admin_id)
+    if modify.protected_from_cleanup is not None:
+        dbuser.protected_from_cleanup = modify.protected_from_cleanup
+
     if modify.data_limit is not None:
         dbuser.data_limit = modify.data_limit or None
 

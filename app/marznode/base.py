@@ -24,6 +24,7 @@ class MarzNodeBase(ABC):
         self.id = node_id
         self.usage_coefficient = usage_coefficient
         self._updates_queue = asyncio.Queue(queue_limit)
+        self._cleanup_revision = 0
         self._sync_lock = asyncio.Lock()
         self._streaming_task = None
         self.synced = False
@@ -35,6 +36,10 @@ class MarzNodeBase(ABC):
             self._streaming_task.cancel()
             await asyncio.gather(self._streaming_task, return_exceptions=True)
             self._streaming_task = None
+
+    async def _disconnect(self):
+        async with self._sync_lock:
+            await self._stop_stream()
 
     async def _ensure_stream(self):
         async with self._sync_lock:
@@ -85,12 +90,53 @@ class MarzNodeBase(ABC):
     async def stop(self):
         """stops all operations"""
 
-    async def update_user(
-        self, user, inbounds: list[str] | set[str] | None = None
-    ):
-        await self._updates_queue.put(
-            {"user": user, "inbounds": inbounds or ()}
+    def update_user(self, user, inbounds: list[str] | set[str] | None = None):
+        # Capture the revision before scheduling, even if the queue is full.
+        return self._updates_queue.put(
+            (
+                self._cleanup_revision,
+                {"user": user, "inbounds": inbounds or ()},
+            )
         )
+
+    async def _next_update(self):
+        while True:
+            revision, update = await self._updates_queue.get()
+            if revision == self._cleanup_revision:
+                return update
+
+    async def _snapshot(self, *, cleanup=False):
+        revision = self._cleanup_revision
+        # Each list_users call owns its session. Keep large cleanup batches
+        # from serializing all affected nodes on the event loop.
+        users = (
+            await asyncio.to_thread(self.list_users)
+            if cleanup
+            else self.list_users()
+        )
+        await self._repopulate_users(users)
+        if revision != self._cleanup_revision:
+            # A cleanup committed while reconnecting. Let the monitor retry.
+            raise RuntimeError("Snapshot superseded by cleanup")
+        self.synced = True
+
+    async def sync_after_cleanup(self) -> bool:
+        # A queued SyncUsers message has no per-user acknowledgement. Replace
+        # membership once for the batch, then replay only newer updates.
+        self._cleanup_revision += 1
+        if not self.synced:
+            return False
+        async with self._sync_lock:
+            if not self.synced:
+                return False
+            try:
+                await self._stop_stream()
+                await self._snapshot(cleanup=True)
+                self._streaming_task = asyncio.create_task(self._run_stream())
+                return True
+            except (Exception, asyncio.CancelledError) as exc:
+                self._sync_failed("cleanup snapshot", exc)
+                raise
 
     async def _repopulate_users(self, users_data: list[dict]) -> None:
         updates = [
@@ -113,9 +159,7 @@ class MarzNodeBase(ABC):
     async def _sync(self):
         backends = await self._fetch_backends()
         self.store_backends(backends)
-        users = self.list_users()
-        await self._repopulate_users(users)
-        self.synced = True
+        await self._snapshot()
 
     async def get_logs(self, name: str, include_buffer: bool):
         pass

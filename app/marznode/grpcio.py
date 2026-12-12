@@ -45,7 +45,7 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
         atexit.unregister(self._close_channel)
         self._monitor_task.cancel()
         await asyncio.gather(self._monitor_task, return_exceptions=True)
-        await self._stop_stream()
+        await self._disconnect()
         await self._channel.close()
 
     def _close_channel(self):
@@ -62,7 +62,7 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
                 except Exception as exc:
                     self._sync_failed("snapshot", exc)
             else:
-                await self._stop_stream()
+                await self._disconnect()
                 self._mark_unhealthy()
 
             if state != ChannelConnectivity.READY:
@@ -91,7 +91,7 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
         stream = self._stub.SyncUsers()
         try:
             while True:
-                user_update = await self._updates_queue.get()
+                user_update = await self._next_update()
                 user = user_update["user"]
                 await stream.write(
                     UserData(

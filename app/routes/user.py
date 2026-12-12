@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from datetime import datetime, timedelta
 from enum import StrEnum
 
 import sqlalchemy
@@ -10,6 +9,7 @@ from fastapi_pagination.ext.sqlalchemy import paginate
 from fastapi_pagination.links import Page
 
 from app import marznode
+from app.routes.cleanup import remove_expired
 from app.db import crud, User
 from app.db.models import Service
 from app.dependencies import (
@@ -120,6 +120,11 @@ async def add_user(new_user: UserCreate, db: DBDep, admin: AdminDep):
     - **services** list of service ids
     """
 
+    if new_user.protected_from_cleanup and not admin.is_sudo:
+        raise HTTPException(
+            403, "Only sudo admins can change cleanup protection"
+        )
+
     try:
         db_user = crud.create_user(
             db,
@@ -166,37 +171,8 @@ async def delete_expired(
     admin: AdminDep,
     modify_access: ModifyUsersAccess,
 ):
-    """
-    Delete expired users
-    - **passed_time** must be a timestamp
-    - This function will delete all expired users that meet the specified number of days passed and can't be undone.
-    """
-
-    dbadmin = crud.get_admin(db, admin.username)
-
-    db_users = crud.get_users(
-        db=db,
-        expired=True,
-        admin=dbadmin if not admin.is_sudo else None,
-    )
-
-    current_time = datetime.utcnow()
-    expiration_threshold = current_time - timedelta(seconds=passed_time)
-    expired_users = [
-        user
-        for user in db_users
-        if user.expire_date is not None
-        and user.expire_date <= expiration_threshold
-    ]
-    if not expired_users:
-        raise HTTPException(status_code=404, detail="No expired user found.")
-
-    for db_user in expired_users:
-        crud.remove_user(db, db_user)
-
-        logger.info("User `%s` removed", db_user.username)
-
-    return {}
+    """Remove eligible accounts expired for at least passed_time seconds."""
+    return await remove_expired(db, admin, passed_time)
 
 
 @router.get("/{username}", response_model=UserResponse)
@@ -220,6 +196,18 @@ async def modify_user(
 
     - set **data_limit** to 0 to make the user unlimited in data, null for no change
     """
+    if not admin.is_sudo and modifications.protected_from_cleanup is not None:
+        if (
+            modifications.protected_from_cleanup
+            != db_user.protected_from_cleanup
+        ):
+            raise HTTPException(
+                403, "Only sudo admins can change cleanup protection"
+            )
+        modifications = modifications.model_copy(
+            update={"protected_from_cleanup": None}
+        )
+
     active_before = db_user.is_active
 
     old_inbounds = {(i.node_id, i.protocol, i.tag) for i in db_user.inbounds}

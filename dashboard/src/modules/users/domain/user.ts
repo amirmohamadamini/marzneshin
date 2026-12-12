@@ -14,6 +14,7 @@ export interface UserType {
     traffic_reset_at?: Date | string;
     sub_last_user_agent?: string;
     enabled: boolean;
+    protected_from_cleanup?: boolean;
     activated: boolean;
     is_active: boolean;
     expired: boolean;

@@ -1,5 +1,6 @@
 import { Page, VStack } from '@marzneshin/common/components'
 import { CertificateWidget } from '@marzneshin/modules/settings'
+import { CleanupWidget } from '@marzneshin/modules/settings/widgets/cleanup'
 import { SubscriptionSettingsWidget } from '@marzneshin/modules/settings/subscription'
 import { createLazyFileRoute } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
@@ -12,11 +13,11 @@ export const Settings = () => {
       title={t('settings')}
       className="sm:flex flex-col lg:grid grid-cols-2 gap-3 h-full"
     >
-      {/* <ConfigurationWidget /> */}
       <VStack className="gap-3">
         <SubscriptionSettingsWidget />
         <CertificateWidget />
       </VStack>
+      <CleanupWidget />
     </Page>
   )
 }
