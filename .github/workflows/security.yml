@@ -42,6 +42,8 @@ jobs:
           category: /language:${{ matrix.language }}
 
   dependencies:
+    env:
+      REPORT_NAME: dependency-report
     name: Dependency inventory and advisories
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -50,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Review source manifests and lockfiles
-        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        uses: &grype anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         id: scan
         with:
           path: .
@@ -60,15 +62,18 @@ jobs:
         run: python3 tools/advisory_summary.py "$REPORT"
         env:
           REPORT: ${{ steps.scan.outputs.json }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - &upload-report
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ !cancelled() && steps.scan.outputs.json != '' }}
         with:
-          name: dependency-report
+          name: ${{ env.REPORT_NAME }}
           path: ${{ steps.scan.outputs.json }}
           if-no-files-found: error
           retention-days: 7
 
   container:
+    env:
+      REPORT_NAME: container-report-${{ matrix.arch }}
     name: Container review and non-root startup (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -101,7 +106,7 @@ jobs:
       - name: Build local candidate without publishing
         run: docker build --pull -t panel-check:local .
       - name: Review installed packages
-        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        uses: *grype
         id: scan
         with:
           image: panel-check:local
@@ -111,12 +116,6 @@ jobs:
         run: python3 tools/advisory_summary.py "$REPORT" --image
         env:
           REPORT: ${{ steps.scan.outputs.json }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: ${{ !cancelled() && steps.scan.outputs.json != '' }}
-        with:
-          name: container-report-${{ matrix.arch }}
-          path: ${{ steps.scan.outputs.json }}
-          if-no-files-found: error
-          retention-days: 7
+      - *upload-report
       - name: Verify the packaged image as a non-root user
         run: python3 tools/smoke_nonroot.py --packaged panel-check:local

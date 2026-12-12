@@ -1,6 +1,6 @@
 """Regression coverage for session changes and subscription key validation."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -17,14 +17,18 @@ def admin_session(monkeypatch):
     account = SimpleNamespace(
         username="alice", enabled=True, is_sudo=True, password_reset_at=None
     )
-    monkeypatch.setattr(dependencies.crud, "get_admin", lambda db, name: account)
+    monkeypatch.setattr(
+        dependencies.crud, "get_admin", lambda db, name: account
+    )
     return account, auth.create_admin_token(account.username, is_sudo=True)
 
 
 def test_password_reset_revokes_earlier_session(admin_session):
     account, token = admin_session
     assert dependencies.get_admin(None, token).username == account.username
-    account.password_reset_at = datetime.utcnow() + timedelta(seconds=1)
+    account.password_reset_at = datetime.now(UTC).replace(
+        tzinfo=None
+    ) + timedelta(seconds=1)
     with pytest.raises(HTTPException) as error:
         dependencies.get_current_admin(dependencies.get_admin(None, token))
     assert error.value.status_code == 401

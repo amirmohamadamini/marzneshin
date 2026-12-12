@@ -23,6 +23,13 @@ BACKPORTS = {
 }
 
 
+def matches_digest(path, digest):
+    return (
+        not path.is_symlink()
+        and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    )
+
+
 def verified_files(files):
     """Read from a stopped container without executing the candidate."""
     container = subprocess.check_output(
@@ -32,20 +39,11 @@ def verified_files(files):
         with tempfile.TemporaryDirectory() as directory:
             for name, digest in files:
                 target = Path(directory) / Path(name).name
+                source = f"{container}:/usr/lib/python3.15/{name}"
                 subprocess.run(
-                    [
-                        "docker",
-                        "cp",
-                        f"{container}:/usr/lib/python3.15/{name}",
-                        str(target),
-                    ],
-                    check=True,
+                    ["docker", "cp", source, str(target)], check=True
                 )
-                if (
-                    target.is_symlink()
-                    or hashlib.sha256(target.read_bytes()).hexdigest()
-                    != digest
-                ):
+                if not matches_digest(target, digest):
                     return False
         return True
     finally:
