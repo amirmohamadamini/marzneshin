@@ -8,14 +8,11 @@ import {
     ScrollArea,
 } from "@marzneshin/common/components";
 import { SearchBox } from "./search-box";
-import { useAuth } from "@marzneshin/modules/auth";
 import { CommandItems } from "./command-items";
-import { commandItems } from "./commands";
 
 export function CommandBox() {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
-    const { isSudo } = useAuth();
 
     useEffect(() => {
         const down = (e: KeyboardEvent) => {
@@ -39,12 +36,10 @@ export function CommandBox() {
                 <ScrollArea className="max-h-100">
                     <CommandList>
                         <CommandEmpty>{t("table.no-result-found")}</CommandEmpty>
-                        <CommandItems items={commandItems} isSudo={isSudo} setOpen={setOpen} />
+                        <CommandItems setOpen={setOpen} />
                     </CommandList>
                 </ScrollArea>
             </CommandDialog>
         </>
     );
 }
-
-

@@ -11,6 +11,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardBottomMenu } from "@marzneshin/features/bottom-menu";
+import { commandGroups } from "../search-command/commands";
 import { DashboardSidebar } from "./sidebar";
 
 const isSudo = vi.hoisted(() => vi.fn());
@@ -47,6 +48,19 @@ async function renderNavigation(
 }
 
 describe("Dashboard navigation", () => {
+    it.each([false, true])("matches command search with sidebar permissions (sudo: %s)", async (sudo) => {
+        await renderNavigation(sudo);
+        const groups = commandGroups(sudo);
+        const pages = groups.filter(({ group }) => group !== "actions");
+        expect(pages.flatMap(({ items }) => items.map(({ to }) => to))).toEqual(
+            screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+        );
+        const actions = groups.find(({ group }) => group === "actions");
+        expect(actions?.items.map(({ to }) => to)).toEqual(sudo
+            ? ["/users/create", "/services/create", "/nodes/create", "/admins/create"]
+            : ["/users/create"]);
+    });
+
     it("limits regular admins to Home, Statistics and Users", async () => {
         await renderNavigation(false);
         const links = screen.getAllByRole("link");

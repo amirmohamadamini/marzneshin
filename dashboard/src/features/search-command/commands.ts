@@ -1,103 +1,19 @@
-import {
-    BarChart3,
-    Home,
-    UsersIcon,
-    ServerIcon,
-    BoxIcon,
-    ServerCogIcon,
-    SettingsIcon,
-    LucideIcon,
-    ShieldIcon,
-} from "lucide-react";
+import { dashboardGroups, dashboardNavigationItems } from "../dashboard-navigation";
 
-export interface CommandItemConfig {
-    icon: LucideIcon;
-    label: string;
-    path: string;
-    sudo: boolean;
+const creationPages = ["users", "services", "nodes", "admins"] as const;
+
+export function commandGroups(sudo: boolean) {
+    const keys = Object.values(dashboardGroups(sudo)).flat();
+    const pages = keys.map((label) => ({ label, ...dashboardNavigationItems[label] }));
+    const actions = creationPages.filter((key) => keys.includes(key)).map((key) => ({
+        label: `page.${key}.dialogs.creation.title`,
+        to: `${dashboardNavigationItems[key].to}/create` as const,
+        icon: dashboardNavigationItems[key].icon,
+    }));
+
+    return [
+        { group: "pages", items: pages.filter(({ label }) => label !== "settings") },
+        { group: "actions", items: actions },
+        { group: "settings", items: pages.filter(({ label }) => label === "settings") },
+    ].filter(({ items }) => items.length);
 }
-
-export interface CommandGroupConfig {
-    group: string;
-    items: CommandItemConfig[];
-}
-
-export const commandItems: CommandGroupConfig[] = [
-    {
-        group: "Pages",
-        items: [
-            { icon: Home, label: "home", path: "/", sudo: false },
-            { icon: BarChart3, label: "statistics", path: "/statistics", sudo: false },
-            {
-                icon: UsersIcon,
-                label: "users",
-                path: "/users",
-                sudo: false,
-            },
-            {
-                icon: ServerIcon,
-                label: "services",
-                path: "/services",
-                sudo: true,
-            },
-            {
-                icon: BoxIcon,
-                label: "nodes",
-                path: "/nodes",
-                sudo: true,
-            },
-            {
-                icon: ServerCogIcon,
-                label: "hosts",
-                path: "/hosts",
-                sudo: true,
-            },
-            {
-                icon: ShieldIcon,
-                label: "admins",
-                path: "/admins",
-                sudo: true,
-            },
-        ],
-    },
-    {
-        group: "Actions",
-        items: [
-            {
-                icon: UsersIcon,
-                label: "page.users.dialogs.creation.title",
-                path: "/users/create",
-                sudo: false,
-            },
-            {
-                icon: ServerIcon,
-                label: "page.services.dialogs.creation.title",
-                path: "/services/create",
-                sudo: true,
-            },
-            {
-                icon: BoxIcon,
-                label: "page.nodes.dialogs.creation.title",
-                path: "/nodes/create",
-                sudo: true,
-            },
-            {
-                icon: ShieldIcon,
-                label: "page.admins.dialogs.creation.title",
-                path: "/admins/create",
-                sudo: true,
-            },
-        ],
-    },
-    {
-        group: "Settings",
-        items: [
-            {
-                icon: SettingsIcon,
-                label: "settings",
-                path: "/settings",
-                sudo: true,
-            },
-        ],
-    },
-];

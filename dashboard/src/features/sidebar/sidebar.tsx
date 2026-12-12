@@ -5,25 +5,14 @@ import { cn } from "@marzneshin/common/utils";
 import { useAuth } from "@marzneshin/modules/auth";
 import {
     dashboardNavigationItems,
-    type DashboardNavigationKey,
+    dashboardGroups,
 } from "@marzneshin/features/dashboard-navigation";
-
-const adminGroups = {
-    Dashboard: ["home", "statistics"],
-    Management: ["users"],
-} satisfies Record<string, DashboardNavigationKey[]>;
-
-const sudoAdminGroups = {
-    Dashboard: adminGroups.Dashboard,
-    Management: [...adminGroups.Management, "services", "nodes", "hosts"],
-    System: ["admins", "settings"],
-} satisfies Record<string, DashboardNavigationKey[]>;
 
 export const DashboardSidebar = ({ collapsed }: { collapsed: boolean }) => {
     const { isSudo } = useAuth();
     const { t } = useTranslation();
     const { isCurrentRouteActive } = useIsCurrentRoute();
-    const groups = isSudo() ? sudoAdminGroups : adminGroups;
+    const groups = dashboardGroups(isSudo());
 
     return (
         <aside className="size-full py-4  px-4 ">

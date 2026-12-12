@@ -1,5 +1,4 @@
-// CommandItems.tsx
-import React, { FC } from "react";
+import { Fragment } from "react";
 import {
     CommandGroup,
     CommandItem,
@@ -7,41 +6,32 @@ import {
 } from "@marzneshin/common/components";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { CommandGroupConfig, CommandItemConfig } from "./commands";
+import { useAuth } from "@marzneshin/modules/auth";
+import { commandGroups } from "./commands";
 
-interface CommandItemsProps {
-    items: CommandGroupConfig[];
-    isSudo: () => boolean;
-    setOpen: (open: boolean) => void;
-}
-
-export const CommandItems: FC<CommandItemsProps> = ({ items, isSudo, setOpen }) => {
+export function CommandItems({ setOpen }: { setOpen: (open: boolean) => void }) {
     const navigate = useNavigate();
     const { t } = useTranslation();
+    const { isSudo } = useAuth();
 
-    return (
-        <>
-            {items.map((group: CommandGroupConfig, groupIndex: number) => (
-                <React.Fragment key={group.group}>
-                    <CommandGroup heading={t(group.group.toLowerCase())}>
-                        {group.items.map((item: CommandItemConfig) => (
-                            (!item.sudo || isSudo()) && (
-                                <CommandItem
-                                    key={item.label}
-                                    onSelect={() => {
-                                        navigate({ to: item.path });
-                                        setOpen(false);
-                                    }}
-                                >
-                                    <item.icon className="me-2 size-4" />
-                                    <span>{t(item.label)}</span>
-                                </CommandItem>
-                            )
-                        ))}
-                    </CommandGroup>
-                    {groupIndex < items.length - 1 && <CommandSeparator />}
-                </React.Fragment>
-            ))}
-        </>
-    );
-};
+    return commandGroups(isSudo()).map(({ group, items }, index) => (
+        <Fragment key={group}>
+            {index > 0 && <CommandSeparator />}
+            <CommandGroup heading={t(group)}>
+                {items.map(({ label, to, icon }) => (
+                    <CommandItem
+                        key={label}
+                        className="gap-2 [&>svg]:size-4"
+                        onSelect={() => {
+                            navigate({ to });
+                            setOpen(false);
+                        }}
+                    >
+                        {icon}
+                        <span>{t(label)}</span>
+                    </CommandItem>
+                ))}
+            </CommandGroup>
+        </Fragment>
+    ));
+}

@@ -55,3 +55,18 @@ export const dashboardNavigationItems = {
 } satisfies Record<string, { title: string; to: AppRouterPaths; icon: ReactElement }>;
 
 export type DashboardNavigationKey = keyof typeof dashboardNavigationItems;
+
+const adminGroups = {
+    Dashboard: ["home", "statistics"],
+    Management: ["users"],
+} satisfies Record<string, DashboardNavigationKey[]>;
+
+const sudoAdminGroups = {
+    Dashboard: adminGroups.Dashboard,
+    Management: [...adminGroups.Management, "services", "nodes", "hosts"],
+    System: ["admins", "settings"],
+} satisfies Record<string, DashboardNavigationKey[]>;
+
+export function dashboardGroups(sudo: boolean) {
+    return sudo ? sudoAdminGroups : adminGroups;
+}

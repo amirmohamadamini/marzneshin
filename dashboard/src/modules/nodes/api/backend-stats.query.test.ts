@@ -6,7 +6,7 @@ vi.mock("@marzneshin/common/utils", () => ({ fetch: vi.fn() }));
 
 it("keeps a stopped backend distinct from a failed poll and backs off", async () => {
     const signal = new AbortController().signal;
-    const poll = () => fetchNodeBackendStats({ queryKey: ["nodes", 1, "xray", "stats"], signal });
+    const poll = () => fetchNodeBackendStats(1, "xray", signal);
     vi.mocked(fetch).mockResolvedValueOnce({ running: false }).mockRejectedValueOnce(new Error("offline"));
     await expect(poll()).resolves.toEqual({ running: false });
     expect(fetch).toHaveBeenCalledWith("/nodes/1/xray/stats", { signal, retry: 0 });
