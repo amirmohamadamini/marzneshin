@@ -15,21 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: black
-        uses: psf/black@stable
-        with:
-          options: "--check --verbose"
-          src: "./app"
-          # Pinned: black 26.x restyles already-released migrations,
-          # which must not be edited.
-          version: "25.12.0"
-
-      # 3.11.2 is no longer available on ubuntu-latest runners; use the
-      # same Python as the Docker image and migration tests.
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      # The formatter configuration preserves released migrations.
+      - name: Check formatting
+        run: |
+          python -m pip install black==26.12.0
+          python -m black --check --verbose ./app
 
       - name: Install dependencies
         run: |

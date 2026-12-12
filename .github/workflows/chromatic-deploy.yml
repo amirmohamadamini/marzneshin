@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - master
+    paths: ["dashboard/**"]
   pull_request:
+    paths: ["dashboard/**"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,29 +18,10 @@ permissions:
   pull-requests: write
 
 jobs:
-  changed-files:
-    runs-on: ubuntu-latest
-    name: Check UI Changes
-    # Off with Chromatic: nothing else uses this job.
-    if: vars.ENABLE_CHROMATIC == 'true'
-    outputs:
-      all_changed_files: ${{ steps.changed-files.outputs.all_changed_files }}
-      any_changed: ${{ steps.changed-files.outputs.any_changed }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Get changed files
-        id: changed-files
-        uses: tj-actions/changed-files@v44
-        with:
-          files: |
-            dashboard/**
   chromatic:
     name: Visual tests
-    needs: [ changed-files ]
     # Off until a CHROMATIC_PROJECT_TOKEN secret is added and the repo
     # variable ENABLE_CHROMATIC is set to true.
-    if: ${{ needs.changed-files.outputs.any_changed == 'true' && vars.ENABLE_CHROMATIC == 'true' }}
+    if: vars.ENABLE_CHROMATIC == 'true'
     uses: ./.github/workflows/chromatic.yml
     secrets: inherit

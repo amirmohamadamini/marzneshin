@@ -12,7 +12,6 @@ from pydantic import (
     field_validator,
 )
 
-
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/api/admins/token"
 )  # Admin view url

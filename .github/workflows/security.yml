@@ -68,8 +68,16 @@ jobs:
           retention-days: 7
 
   container:
-    name: Container review and non-root startup
-    runs-on: ubuntu-latest
+    name: Container review and non-root startup (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -104,7 +112,7 @@ jobs:
           REPORT: ${{ steps.scan.outputs.json }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: container-report
+          name: container-report-${{ matrix.arch }}
           path: ${{ steps.scan.outputs.json }}
           if-no-files-found: error
           retention-days: 7

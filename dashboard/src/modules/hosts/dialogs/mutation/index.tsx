@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { type FC, useEffect } from "react";
 import {
     Button,
@@ -63,7 +64,7 @@ export const HostsMutationDialog: FC<HostMutationDialogProps> = ({
 }) => {
     const [open, onOpenChange] = useDialog(true);
     const [Schema, ProfileFields, defaultValue] = generalProfile;
-    const form = useForm<HostWithProfileSchemaType>({
+    const form = useForm<z.input<typeof Schema>, unknown, z.output<typeof Schema>>({
         defaultValues: entity ? formMutationToAPIAdapter(entity) : defaultValue,
         resolver: zodResolver(Schema),
     });

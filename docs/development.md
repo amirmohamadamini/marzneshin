@@ -12,7 +12,7 @@ Use Python 3.12 to match Docker and CI. From the repository root, create and act
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m pip install black==25.12.0 pytest pytest-alembic
+python -m pip install black==26.12.0 pytest pytest-alembic
 [ -f .env ] || cp .env.example .env
 ```
 
@@ -161,7 +161,9 @@ Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py`
 
 The Security checks workflow runs on pull requests to master, pushes to master and weekly. CodeQL analyzes Python and JavaScript/TypeScript separately. Both jobs use advanced setup without a repository variable. Forks must support code scanning. Review analysis results under Security before approving changes.
 
-Grype checks repository manifests and a locally built Linux AMD64 panel image. Neither job publishes an image or receives registry credentials. Failed scans, missing reports and failed non-root startup checks fail CI. Advisory counts are informational. Review high and critical matches in the run summaries and the seven-day report artifacts. A successful scan indicates completion, not a clean dependency inventory.
+Grype checks repository manifests and locally built Linux AMD64 and ARM64 images on native runners. These jobs do not publish images or receive registry credentials. Failed scans, missing reports and failed non-root startup checks fail CI. Advisory counts are informational. Review high and critical matches in the run summaries and the seven-day report artifacts. A successful scan indicates completion, not a clean dependency inventory.
+
+The panel images use Python 3.12 on Alpine. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Keep pnpm 9 and the committed dashboard lockfile together. The formatter skips six historical migration files to keep their released contents intact.
 
 To reproduce the non-root startup test with Docker Compose on a local Docker socket, build the dashboard, then run:
 

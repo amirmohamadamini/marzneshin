@@ -17,7 +17,6 @@ from app.models.notification import (
 )
 from app.models.user import UserResponse
 
-
 _NOTIFICATION_CLASSES: dict[
     UserNotification.Action, type[UserNotification]
 ] = {

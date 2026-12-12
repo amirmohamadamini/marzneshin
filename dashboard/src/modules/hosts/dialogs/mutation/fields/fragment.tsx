@@ -9,7 +9,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@marzneshin/common/components";
-import type { FieldErrors, FieldError } from "react-hook-form";
+import type { FieldErrors } from "react-hook-form";
 import { useWatch, useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { MailWarning, TrashIcon } from "lucide-react";
@@ -17,9 +17,9 @@ import type { FC } from "react";
 
 interface FragmentForm {
     fragment: {
-        packets: FieldError;
-        length: FieldError;
-        interval: FieldError;
+        packets: string;
+        length: string;
+        interval: string;
     };
 }
 
@@ -36,17 +36,17 @@ const FragmentErrorPopover: FC = () => {
                 <ul className="my-6 ml-3 list-disc [&>li]:mt-1 mt-0">
                     {errors.fragment?.length?.message && (
                         <li>
-                            <b>Length:</b> {t(errors.fragment.length.message as string)}
+                            <b>Length:</b> {t(errors.fragment.length.message)}
                         </li>
                     )}
                     {errors.fragment?.packets?.message && (
                         <li>
-                            <b>Packets:</b> {t(errors.fragment.packets.message as string)}
+                            <b>Packets:</b> {t(errors.fragment.packets.message)}
                         </li>
                     )}
                     {errors.fragment?.interval?.message && (
                         <li>
-                            <b>Interval:</b> {t(errors.fragment.interval.message as string)}
+                            <b>Interval:</b> {t(errors.fragment.interval.message)}
                         </li>
                     )}
                 </ul>

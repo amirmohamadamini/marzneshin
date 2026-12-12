@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useFieldArray, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -33,7 +34,7 @@ export function SubscriptionRulesForm() {
     const { t } = useTranslation()
     const { data, isFetching } = useSubscriptionSettingsQuery()
     const subscriptionSettings = useSubscriptionSettingsMutation()
-    const form = useForm<Schema>({
+    const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
         resolver: zodResolver(schema),
         defaultValues: data,
     })

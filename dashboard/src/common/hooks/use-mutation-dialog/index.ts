@@ -3,7 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { UseMutationResult } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { FieldValues, SubmitHandler, useForm } from "react-hook-form";
-import { ZodSchema } from "zod";
+import { ZodType } from "zod";
 
 export interface MutationDialogProps<TData> {
     entity: TData | null;
@@ -13,7 +13,7 @@ export interface MutationDialogProps<TData> {
 interface IMutationDialog<TData, TError = unknown, TVariables = unknown> extends MutationDialogProps<TData> {
     createMutation: UseMutationResult<TData, TError, TVariables>
     updateMutation: UseMutationResult<TData, TError, TVariables>
-    schema: ZodSchema
+    schema: ZodType<FieldValues, FieldValues>
     defaultValue: FieldValues
     loadFormtter?: (d: FieldValues) => FieldValues
 }

@@ -10,7 +10,6 @@ from app.models.notification import UserNotification
 from app.models.user import UserResponse
 from app.notification import get_notification_manager, notify
 
-
 # Each user adds three bind parameters. Leave room below SQLite's 999 limit.
 _USAGE_CHECK_BATCH_SIZE = 300
 

@@ -2,7 +2,6 @@ import re
 
 from starlette.staticfiles import StaticFiles
 
-
 # Only Vite content-addressed assets survive a dashboard upgrade unchanged.
 _HASHED_ASSET = re.compile(r"-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|svg|png)$")
 

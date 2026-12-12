@@ -8,6 +8,16 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 ## Development builds after v0.8.1
 
+### Dependency refresh
+
+The dependency refresh after commit `771fc5b` does not change the database revision (`61b7ca2de5f4`), password format, signing key or node protocol. Before upgrading, back up persistent data, record the current image digest and retain the prior build. A moving tag alone cannot identify your previous image. Keep the existing database URL and storage mounts. For source installations use a fresh Python 3.12 virtual environment and rebuild the dashboard with the matching frozen lockfile.
+
+To roll back this refresh alone, stop the candidate and restart the prior build with its matching dependencies and dashboard on the same revision. Check admin login, user counts and node status. Do not mix Python packages or frontend assets from the two builds. Returning to an older schema (including v0.8.1 or the quota-only nightly) still requires the separate stop, drain and downgrade procedure below.
+
+The runtime image changes from Debian slim to Alpine. The default panel startup still uses `sh`. Check any custom entrypoints, health checks or native extensions that depend on Bash, Debian tools or glibc before switching. Reinstall platform-specific extensions for musl. Do not copy a previous virtual environment into the new container.
+
+### Service permissions
+
 Service list and detail responses now return only the requesting admin's user IDs to regular admins, including those with access to all services. Assigned services can be opened individually. Integrations needing a cross-owner view must use an authorized sudo account. These access changes require no additional schema migration.
 
 ### Optional non-root panel

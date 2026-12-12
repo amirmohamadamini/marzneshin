@@ -1,5 +1,11 @@
 [tool.black]
 line-length = 79
-extend-exclude = ".*_(grpc|pb2).pyi?"
+# Preserve the formatting of already shipped migration scripts.
+extend-exclude = '''
+(
+  .*_(grpc|pb2)[.]pyi?$
+  | /app/db/migrations/versions/[0-9]+_(e8325f600a49|74e234a3bd4b|a83e4dd22672|1992c49c5990|57eba0a293f2|27d1f6c2a8b3)_
+)
+'''
 [tool.pytest.ini_options]
 pythonpath = ["."]
