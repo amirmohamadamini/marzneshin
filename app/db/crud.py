@@ -3,7 +3,6 @@ import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from types import NoneType
 from typing import List, Optional, Tuple, Union
 
 from sqlalchemy import and_, update, select, func, cast, Date, or_, case
@@ -930,8 +929,9 @@ def update_admin(
         "modify_users_access",
         "subscription_url_prefix",
     ]:
-        if not isinstance(getattr(modifications, attribute), NoneType):
-            setattr(dbadmin, attribute, getattr(modifications, attribute))
+        value = getattr(modifications, attribute)
+        if value is not None:
+            setattr(dbadmin, attribute, value)
             if attribute == "hashed_password":
                 dbadmin.password_reset_at = datetime.utcnow()
     if isinstance(modifications.service_ids, list):
@@ -950,10 +950,7 @@ def partial_update_admin(
 ):
     if modified_admin.is_sudo is not None:
         dbadmin.is_sudo = modified_admin.is_sudo
-    if (
-        modified_admin.password is not None
-        and dbadmin.hashed_password != modified_admin.hashed_password
-    ):
+    if modified_admin.password is not None:
         dbadmin.hashed_password = modified_admin.hashed_password
         dbadmin.password_reset_at = datetime.utcnow()
 

@@ -30,7 +30,7 @@ def authenticate_admin(
     db: Session, username: str, password: str
 ) -> Optional[Admin]:
     dbadmin = crud.get_admin(db, username)
-    if not dbadmin:
+    if not dbadmin or not dbadmin.hashed_password:
         return None
 
     return (

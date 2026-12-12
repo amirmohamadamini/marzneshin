@@ -4,6 +4,10 @@ For an existing [Marzneshin](https://github.com/marzneshin/marzneshin) installat
 
 These steps use Linux, Bash and Docker Compose v2 with the upstream installer's default project. For a custom deployment, use your original project name, Compose files, environment and mounts throughout. If you run from source, follow the compatibility and backup checks below and rehearse the switch on an isolated copy before changing production.
 
+## Admin passwords and rollback
+
+The direct bcrypt implementation accepts existing panel hashes without rewriting them. No password reset or database migration is required. Newly set passwords use the same bcrypt format and cost as v0.8.1. As before, only the first 72 UTF-8 bytes affect bcrypt verification. Check an existing admin login after upgrading. If rolling back, keep the current database and use the most recent password, including any change made after the upgrade. For a source rollback, reinstall the dependencies from the older revision.
+
 ## Check compatibility first
 
 | Check | What to expect in v0.8.1 |

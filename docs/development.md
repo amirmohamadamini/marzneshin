@@ -1,5 +1,9 @@
 # Development guide
 
+## Password compatibility
+
+The panel and CLI share the admin models in `app/models/admin.py`. Use the pinned bcrypt package directly. Keep the existing UTF-8 byte handling and bcrypt 2b cost 12 output compatible with prior panels. Run `pytest tests/test_passwords.py` and check both upgrade and rollback with synthetic accounts before changing the hash format or dependencies.
+
 ## Run locally
 
 Use Python 3.12 to match Docker and CI. From the repository root, create and activate a virtual environment and install the dependencies.
