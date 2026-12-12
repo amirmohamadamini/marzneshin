@@ -8,6 +8,12 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 ## Development builds after v0.8.1
 
+### Browser security headers
+
+The panel now blocks iframe embedding, including same-origin frames. Open the dashboard and subscription pages directly. Dashboard scripts must come from the panel origin. Serve JavaScript and CSS with the correct MIME types and avoid relying on the Referer header. Custom subscription templates and API documentation keep their existing script loading behavior. Check reverse proxies for conflicting header policies before upgrading.
+
+This change requires no database migration. Restore the previous image and matching dashboard assets to roll back the header change.
+
 ### Dependency refresh
 
 The dependency refresh after commit `771fc5b` does not change the database revision (`61b7ca2de5f4`), password format, signing key or node protocol. Before upgrading, back up persistent data, record the current image digest and retain the prior build. A moving tag alone cannot identify your previous image. Keep the existing database URL and storage mounts. For source installations use a fresh Python 3.15 environment (3.15.3 or later in that series) and rebuild the dashboard with Node 24, pnpm 9 and the matching frozen lockfile. Keep the Python 3.12 environment and its dashboard assets intact for rollback to `c8c4943`. Reinstall custom extensions for the new interpreter.

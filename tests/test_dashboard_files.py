@@ -33,3 +33,6 @@ def test_dashboard_cache(tmp_path, path, immutable):
     cached = asyncio.run(files.get_response(target, scope))
     assert cached.status_code == 304
     assert cached.headers["cache-control"] == expected
+    policy = response.headers["content-security-policy"]
+    assert "script-src 'self'" in policy
+    assert cached.headers["content-security-policy"] == policy

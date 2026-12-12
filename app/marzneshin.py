@@ -27,6 +27,7 @@ from app.config.env import (
     TASKS_RESET_USER_DATA_USAGE,
 )
 from app.dashboard import DashboardFiles
+from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
 from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
@@ -83,6 +84,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(SecurityHeaders)
 
 scheduler = AsyncIOScheduler(timezone="UTC")
 scheduler.add_job(
