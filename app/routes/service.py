@@ -22,7 +22,7 @@ def _visible_services(db, admin):
     return query
 
 
-def _service_page(db, services):
+def _service_page(db, services, admin):
     # Fetch only IDs for this page, without materializing full users or configs.
     items = {
         service.id: ServiceResponse(
@@ -34,11 +34,14 @@ def _service_page(db, services):
         return []
 
     links = users_services.c
-    for service_id, user_id in (
+    visible_users = (
         db.query(links.service_id, links.user_id)
         .join(User, User.id == links.user_id)
         .filter(links.service_id.in_(items.keys()), User.removed.is_(False))
-    ):
+    )
+    if not admin.is_sudo:
+        visible_users = visible_users.filter(User.admin_id == admin.id)
+    for service_id, user_id in visible_users:
         items[service_id].user_ids.append(user_id)
 
     links = inbounds_services.c
@@ -56,7 +59,9 @@ def get_services(db: DBDep, admin: AdminDep, name: str = Query(None)):
     if name:
         query = query.filter(Service.name.ilike(f"%{name}%"))
 
-    return paginate(query, transformer=lambda rows: _service_page(db, rows))
+    return paginate(
+        query, transformer=lambda rows: _service_page(db, rows, admin)
+    )
 
 
 @router.get("/available")
@@ -87,11 +92,13 @@ def get_service(service: ServiceDep, db: DBDep, admin: AdminDep):
     Get Service information with id
     """
     if not (
-        admin.is_sudo or admin.all_services_access or id in admin.service_ids
+        admin.is_sudo
+        or admin.all_services_access
+        or service.id in admin.service_ids
     ):
         raise HTTPException(status_code=403, detail="You're not allowed")
 
-    return service
+    return _service_page(db, [service], admin)[0]
 
 
 @router.get("/{id}/users", response_model=Page[UserResponse])

@@ -1,0 +1,112 @@
+name: Security checks
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  schedule:
+    - cron: '40 13 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+
+  dependencies:
+    name: Dependency inventory and advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Review source manifests and lockfiles
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        id: scan
+        with:
+          path: .
+          output-format: json
+          fail-build: false
+      - name: Summarize dependency advisories
+        run: python3 tools/advisory_summary.py "$REPORT"
+        env:
+          REPORT: ${{ steps.scan.outputs.json }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dependency-report
+          path: ${{ steps.scan.outputs.json }}
+          if-no-files-found: error
+          retention-days: 7
+
+  container:
+    name: Container review and non-root startup
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build dashboard
+        working-directory: dashboard
+        env:
+          VITE_BASE_API: /api/
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Build local candidate without publishing
+        run: docker build --pull -t panel-check:local .
+      - name: Review installed packages
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        id: scan
+        with:
+          image: panel-check:local
+          output-format: json
+          fail-build: false
+      - name: Summarize image advisories
+        run: python3 tools/advisory_summary.py "$REPORT"
+        env:
+          REPORT: ${{ steps.scan.outputs.json }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: container-report
+          path: ${{ steps.scan.outputs.json }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the packaged image as a non-root user
+        run: python3 tools/smoke_nonroot.py --packaged panel-check:local

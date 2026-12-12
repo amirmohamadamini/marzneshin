@@ -1,0 +1,15 @@
+# Opt in with -f docker-compose.yml -f docker-compose.nonroot.yml.
+# Keep the existing database URL. For SQLite, use an absolute mounted path
+# and grant this UID/GID write access to its directory and database files.
+# Certificates must be readable. Place any Unix socket in a writable mount.
+services:
+  marzneshin:
+    user: "${MARZNESHIN_UID:-10001}:${MARZNESHIN_GID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      SQLALCHEMY_DATABASE_URL: "${SQLALCHEMY_DATABASE_URL:?Set the existing database URL explicitly for non-root mode}"

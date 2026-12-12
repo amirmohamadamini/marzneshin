@@ -156,3 +156,20 @@ Use **All statuses** with one specific admin to include active accounts. Leave t
 - The legacy `DELETE /api/users/expired` endpoint keeps its existing permissions, owner scope and seconds-based duration. It shares the exclusions, transactional checks and node removal logic. It does not use the interactive confirmation flow.
 
 Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py` with Docker and PyMySQL to exercise races on a temporary MariaDB instance. This test provisions its own database.
+
+## Security checks
+
+The Security checks workflow runs on pull requests to master, pushes to master and weekly. CodeQL analyzes Python and JavaScript/TypeScript separately. Both jobs use advanced setup without a repository variable. Forks must support code scanning. Review analysis results under Security before approving changes.
+
+Grype checks repository manifests and a locally built Linux AMD64 panel image. Neither job publishes an image or receives registry credentials. Failed scans, missing reports and failed non-root startup checks fail CI. Advisory counts are informational. Review high and critical matches in the run summaries and the seven-day report artifacts. A successful scan indicates completion, not a clean dependency inventory.
+
+To reproduce the non-root startup test with Docker Compose on a local Docker socket, build the dashboard, then run:
+
+```sh
+docker build -t panel-check:local .
+python3 tools/smoke_nonroot.py --packaged panel-check:local
+```
+
+The test creates a temporary Compose project with networking disabled, a read-only root filesystem and disposable SQLite storage. It checks startup migrations, database writes and dashboard access. Omitting `--packaged` overlays a copy of the current application and dashboard on the local image's runtime dependencies. No deployment environment file is used.
+
+Run the API permission matrix in `tests/test_access_controls.py` when changing role checks. Extend the CLI, notification and custom subscription template tests when adding new behaviors. Never use live notification credentials in tests.

@@ -8,6 +8,16 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 ## Development builds after v0.8.1
 
+Service list and detail responses now return only the requesting admin's user IDs to regular admins, including those with access to all services. Assigned services can be opened individually. Integrations needing a cross-owner view must use an authorized sudo account. These access changes require no additional schema migration.
+
+### Optional non-root panel
+
+Default Compose settings are unchanged. To evaluate the panel under a non-root identity, use `docker compose -f docker-compose.yml -f docker-compose.nonroot.yml config --quiet` on a staging copy. Use the same two files when starting the staging instance. The override applies only to the panel. It drops Linux capabilities, disables privilege escalation, makes the root filesystem read-only and provides temporary storage under /tmp.
+
+Set `SQLALCHEMY_DATABASE_URL` explicitly to the existing database in the Compose environment. For SQLite use an absolute path on persistent storage. Verify the panel UID and GID (both default to 10001, configurable with `MARZNESHIN_UID` and `MARZNESHIN_GID`) can write to the database and its directory and read certificates and custom templates. Use writable mounts for any Unix socket or file logging. Avoid making private files world-readable. Back up first and test permissions on a copy. To revert the runtime settings, omit the override and recreate just the panel using the original Compose file and database. Schema rollback is separate.
+
+### Database revisions
+
 Revision `61b7ca2de5f4` adds manual cleanup. Back up the database before upgrading. No scheduled deletion runs. Existing users start unprotected and their earlier disable and traffic-limit dates remain unknown. Duration filters skip unknown dates. Fixed expiration dates remain usable. The legacy bulk expiration endpoint now skips protected accounts, automatic-reset accounts and users paused by admin quotas. Review protected users before using the admin-wide filter, which includes active accounts and accounts with unknown dates.
 
 To return to the quota build, follow the stop and drain steps below and use `alembic downgrade 27d1f6c2a8b3` for the final command. This removes cleanup protection flags and tracking dates. A schema downgrade cannot restore removed accounts. Retain a separate backup before confirming any removal.

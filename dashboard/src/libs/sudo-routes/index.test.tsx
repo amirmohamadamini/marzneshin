@@ -134,6 +134,19 @@ describe("sudo dashboard access", () => {
         expect(queryClient.clear).toHaveBeenCalledTimes(1);
     });
 
+    it("clears cached data when the same account loses sudo access", async () => {
+        vi.mocked(fetch)
+            .mockResolvedValueOnce({ username: "staff", is_sudo: true })
+            .mockResolvedValueOnce({ username: "staff", is_sudo: false });
+        const router = renderDashboard("/");
+        await screen.findByRole("heading", { name: "Dashboard" });
+        vi.mocked(queryClient.clear).mockClear();
+        await act(async () => { await router.navigate({ to: "/admins" }); });
+        expect(await screen.findByRole("heading", { name: "Login" })).toBeVisible();
+        expect(queryClient.clear).toHaveBeenCalledTimes(1);
+        expect(ProtectedPage).not.toHaveBeenCalled();
+    });
+
     it("keeps the same admin's cache and clears it on account changes", async () => {
         vi.mocked(fetch)
             .mockResolvedValueOnce({ username: "alice", is_sudo: true })

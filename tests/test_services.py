@@ -21,7 +21,7 @@ def test_service_page_batches_ids_and_respects_access():
     config.set_main_option("script_location", str(migrations))
     command.upgrade(config, "head")
     admin = SimpleNamespace(
-        is_sudo=True, all_services_access=False, service_ids=[]
+        id=42, is_sudo=True, all_services_access=False, service_ids=[]
     )
     with Session(engine) as db:
         assert not services_available(db, admin)
