@@ -1,7 +1,6 @@
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-
 FRAME_AND_OBJECT_POLICY = "frame-ancestors 'none'; object-src 'none'"
 DEFAULT_CSP = f"{FRAME_AND_OBJECT_POLICY}; base-uri 'self'"
 DASHBOARD_CSP = f"{FRAME_AND_OBJECT_POLICY}; base-uri 'none'; script-src 'self'; form-action 'self'"

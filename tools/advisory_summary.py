@@ -9,7 +9,6 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-
 # CPython 3.15 backports (upstream PRs 161761 and 161894 respectively).
 BACKPORTS = {
     ("CVE-2026-115559", "medium"): (
