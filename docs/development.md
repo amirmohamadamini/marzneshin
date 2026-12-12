@@ -87,3 +87,15 @@ Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to 
 ## Release builds
 
 Version tags build the panel for Linux AMD64 and ARM64. The Package workflow uses the lowercase repository path with a `-panel` suffix and exports both Docker archives plus checksums as the short-lived `release-images` artifact. Verify these files before attaching them to a stable release.
+
+## Privacy review
+
+Before pushing, run `python3 -I tools/check_privacy.py origin/master HEAD` from a full clone. Use a project role or GitHub noreply address for commits. Review the display name separately. The check cannot recognize every personal name or secret. GitHub receives commits before CI runs, so a failed scan cannot undo a public disclosure.
+
+The required **Review pull request privacy** check inspects the title, description, source branch, raw commit metadata, paths and changed file versions in every proposed commit. Removing a sensitive file in a later commit does not clear a finding. Rework the affected commits before resubmitting. Rotate any credentials that were exposed. Keep real addresses, local home paths, phone numbers, private configuration, credentials and tool attribution out of submissions. The scanner rejects binary, non-UTF-8 and over-5-MiB files it cannot review. Keep necessary third-party license notices intact.
+
+The repository variable `PRIVACY_TOKEN_HASHES` contains whitespace-separated SHA-256 digests of lowercase restricted tokens (ASCII letters and digits, at least four characters, optionally ending in `.md`). The workflow requires this configuration. Mirror it locally with `export PRIVACY_TOKEN_HASHES="$(gh variable get PRIVACY_TOKEN_HASHES)"` if you have access. Use newline-separated `PRIVACY_TERMS` locally for additional literal matches. Never put secrets in repository variables. The check reports categories and commit IDs without reproducing matched text.
+
+## Vendored scripts
+
+The default subscription page inlines QRCode.js. Preserve the full [upstream MIT notice](https://github.com/davidshimjs/qrcodejs/blob/04f46c6a0708418cb7b96fc563eacae0fbf77674/LICENSE) in its script comment. Verify the upstream file and rendered page when updating the library.

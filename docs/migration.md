@@ -11,7 +11,7 @@ These steps use Linux, Bash and Docker Compose v2 with the upstream installer's 
 | Database | Upstream [v0.7.4](https://github.com/marzneshin/marzneshin/tree/v0.7.4) and [d3b25e2](https://github.com/marzneshin/marzneshin/commit/d3b25e23c4977c63eacc6aca591e0cdf0c2bcd68) share the fork's migration history and Alembic head `57eba0a293f2`. No data conversion is needed at this revision. |
 | Protocols | Hysteria2, TUIC, ShadowTLS and WireGuard rows can still load, but subscriptions omit affected hosts and entire chains containing them. The `/sub/{username}/{key}/wireguard` endpoint is gone. Move affected users to VMess, VLESS, Trojan, Shadowsocks or Shadowsocks 2022 inbounds supported by their clients before switching. |
 | Clients | The sing-box subscription format still works with supported Xray inbounds. Preserve your public hostname, reverse proxy, subscription prefix and keys so existing links continue to work. |
-| Templates | Custom templates take precedence over the bundled page. HTML now autoescapes by default. Check custom links, copy buttons and QR codes. The built-in panel and subscription page serve assets locally. Custom templates may still load external resources. |
+| Templates | Custom templates take precedence over the bundled page. HTML now autoescapes by default. Check custom links, copy buttons and QR codes. The built-in panel and subscription page serve assets locally. If you copy the bundled QRCode.js script into a custom template, keep its full MIT notice in the script. Custom templates may still load external resources. |
 
 ### 1. Identify the running panel
 

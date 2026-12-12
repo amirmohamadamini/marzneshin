@@ -1,0 +1,41 @@
+name: Privacy review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: privacy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  privacy:
+    name: Review pull request privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Scan all proposed commits and pull request metadata
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          PRIVACY_TOKEN_HASHES: ${{ vars.PRIVACY_TOKEN_HASHES }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          test -n "$PRIVACY_TOKEN_HASHES"
+          # Run the base branch policy. Only the initial rollout lacks the script.
+          if [ "$BASE" = "b591ede70e527a07956324d8b470424403788d66" ]; then
+            git show "$HEAD_SHA:tools/check_privacy.py" > tools/check_privacy.py
+            echo "356e84afbe3837c83e35bf346adc3d9be987ad87a721e7221a440dadae006dc8  tools/check_privacy.py" | sha256sum --check
+          fi
+          python3 -I tools/check_privacy.py "$BASE" "$HEAD_SHA"
