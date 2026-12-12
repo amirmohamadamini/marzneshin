@@ -86,7 +86,11 @@ Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to 
 
 ## Release builds
 
-Version tags build the panel for Linux AMD64 and ARM64. The Package workflow uses the lowercase repository path with a `-panel` suffix and exports both Docker archives plus checksums as the short-lived `release-images` artifact. Verify these files before attaching them to a stable release.
+The [Package workflow](../.github/workflows/package.yml) builds the panel for Linux AMD64 and ARM64. Stable tags (`vX.Y.Z`) publish the version and `latest` to `ghcr.io/owner/repository-panel` using the lowercase repository path. The workflow mirrors the same image index to `docker.io/username/marzneshin` under both tags. Scheduled and manual nightly builds publish `nightly` to GHCR only.
+
+Before tagging, create the public `marzneshin` repository on Docker Hub. Set the GitHub Actions repository secrets `DOCKERHUB_USERNAME` to the Docker Hub account name and `DOCKERHUB_TOKEN` to a token with read and write access. Verify both registries report the same index digest and both platforms. Include the full immutable GHCR reference in the release notes. Check both Docker archives and the checksums in the short-lived `release-images` artifact before attaching them to the release.
+
+To mirror a published stable release without rebuilding, run [Mirror stable image](../.github/workflows/mirror.yml) on `master`. Set `version` to the release tag (for example, `v0.8.1`) and `digest` to the complete `sha256:…` index digest recorded in the GitHub release notes. Leave `latest` off unless promoting the current latest stable release.
 
 ## Privacy review
 

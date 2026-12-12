@@ -3,7 +3,7 @@ name: Package
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       build-target:
@@ -27,6 +27,8 @@ permissions:
 jobs:
   build-docker-image:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
     env:
       VITE_BASE_API: /api/
     steps:
@@ -78,6 +80,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: release
         if: ${{ github.event_name == 'push' }}
         uses: docker/build-push-action@v7
         with:
@@ -175,3 +178,18 @@ jobs:
               select(.tag_name == "nightly" and .draft == false and .prerelease == true
                      and .name == $title and .body == $notes) | .html_url
             '
+
+  mirror-stable:
+    if: github.event_name == 'push'
+    needs: build-docker-image
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/mirror.yml
+    with:
+      version: ${{ github.ref_name }}
+      digest: ${{ needs.build-docker-image.outputs.digest }}
+      latest: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

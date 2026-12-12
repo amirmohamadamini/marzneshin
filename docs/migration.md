@@ -37,6 +37,8 @@ Check `SQLALCHEMY_DATABASE_URL` in the active service environment and `.env` pri
 
 The published image supports Linux AMD64 and ARM64. Use the versioned panel image from the publishing repository. If the registry requires authentication, use the matching architecture archive and checksum from the GitHub release as described in the [release notes](../CHANGELOG.md). After loading the archive skip the pull and check the local image ID instead of the registry digest.
 
+The commands below use GitHub Container Registry (GHCR) by default. To use the stable Docker Hub mirror, replace the first two lines with `fork="docker.io/amiramini/marzneshin:v0.8.1"`. Use the same image reference in Compose in step 4. Nightly images are available only on GHCR.
+
 ```bash
 read -r -p 'Publishing GitHub repository (owner/repository): ' source_repo
 fork="ghcr.io/${source_repo,,}-panel:v0.8.1"
@@ -47,7 +49,7 @@ sudo docker image tag "$(sudo docker inspect --format '{{.Image}}' "$panel")" "$
 echo "$rollback"
 ```
 
-Record the rollback tag and the pulled digest outside this shell. Compare the digest with the target release notes. Use the full `ghcr.io/owner/repository-panel@sha256:…` reference from the release for an immutable deployment. If the pull or verification fails, leave the old panel running.
+Record the rollback tag and the pulled digest outside this shell. Verify that the SHA-256 digest matches the target release notes for either registry. To pin the image, replace the version tag with `@sha256:…` using the full verified digest. If the pull or verification fails, leave the old panel running.
 
 The repository sample reads `MARZNESHIN_IMAGE` and `MARZNODE_IMAGE` from the Compose environment. Set `MARZNODE_IMAGE` to the current node image if you use the sample. If you already use that sample with variable substitution, set `MARZNESHIN_IMAGE` to the full verified panel image reference in the Compose project’s local `.env` file. Existing installed Compose files with a literal image reference need no new variable. Keep the existing file when upgrading.
 
