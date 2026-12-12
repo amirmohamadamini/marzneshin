@@ -3,19 +3,20 @@ import logging
 from collections import defaultdict
 from datetime import datetime
 from itertools import batched
+from uuid import uuid4
 
 from sqlalchemy.exc import (
     OperationalError,
     IntegrityError,
     TimeoutError as PoolTimeout,
 )
-from sqlalchemy import and_, select, insert, update, bindparam
+from sqlalchemy import case, delete, and_, select, insert, update, bindparam
 
 from sqlalchemy.orm.exc import StaleDataError
 
 from app import marznode
 from app.db import GetDB
-from app.db.models import Node, NodeUsage, NodeUserUsage, User
+from app.db.models import Node, NodeUsage, NodeUserUsage, PendingUsage, User
 from app.marznode import MarzNodeBase
 from app.tasks.data_usage_percent_reached import (
     usage_notifications,
@@ -97,8 +98,8 @@ def record_node_stats(db, node_id, usage, created_at):
 
 
 async def get_users_stats(
-    node_id: int, node: MarzNodeBase
-) -> tuple[int, list[dict], int] | None:
+    node_id: int, node: MarzNodeBase, recorded_at=None
+) -> PendingUsage | None:
     try:
         stats = await asyncio.wait_for(node.fetch_users_stats(), 10)
     except Exception as exc:
@@ -118,36 +119,115 @@ async def get_users_stats(
                     "value": int(stat.usage * node.usage_coefficient),
                 }
             )
-    return (node_id, params, raw) if params else None
+    if not params:
+        return None
+    batch = PendingUsage(
+        node_id=node_id,
+        token=uuid4().hex,
+        recorded_at=recorded_at or datetime.utcnow(),
+        raw=raw,
+        samples=params,
+    )
+
+    # Store each reply immediately, without waiting for slower nodes.
+    def stage(db):
+        db.add(batch)
+        db.flush()
+        db.expunge(batch)
+
+    await _transaction(stage)
+    return batch
+
+
+async def _transaction(write):
+    """Retry only writes known to have rolled back, never a failed commit."""
+    for attempt in range(2):
+        with GetDB() as db:
+            try:
+                result = write(db)
+            except (OperationalError, PoolTimeout):
+                db.rollback()
+                if attempt:
+                    raise
+                logger.warning("Retrying rolled-back traffic write")
+            else:
+                if not db.in_transaction():
+                    return result
+                try:
+                    db.commit()
+                except Exception:
+                    logger.error("Traffic commit unconfirmed; skipping replay")
+                    raise
+                return result
+        await asyncio.sleep(0.25)
+
+
+async def drain_pending_usage() -> set[int]:
+    """Return nodes whose saved sample still prevents a fresh poll."""
+    with GetDB() as db:
+        pending = list(
+            db.scalars(select(PendingUsage).order_by(PendingUsage.recorded_at))
+        )
+        db.expunge_all()
+    blocked = set()
+    for batch in pending:
+        if not await _save_usage([batch], batch.recorded_at, recover=True):
+            logger.error(
+                "Cannot apply pending traffic for node %s", batch.node_id
+            )
+            blocked.add(batch.node_id)
+    return blocked
 
 
 async def record_user_usages():
-    results = await asyncio.gather(
-        *(get_users_stats(key, node) for key, node in marznode.nodes.items())
-    )
-    batches = [batch for batch in results if batch]
-    if not batches:
-        return
+    blocked = await drain_pending_usage()
+    # Use one cutoff for quota resets and the hourly bucket across this poll.
     now = datetime.utcnow()
-    if await _save_usage(batches, now):
-        return
+    results = await asyncio.gather(
+        *(
+            get_users_stats(key, node, now)
+            for key, node in marznode.nodes.items()
+            if key not in blocked
+        ),
+        return_exceptions=True,
+    )
+    batches = [item for item in results if isinstance(item, PendingUsage)]
+    if batches and not await _save_usage(batches, now):
+        for batch in batches:
+            if not await _save_usage([batch], now, recover=True):
+                logger.error("Traffic pending for node %s", batch.node_id)
 
-    # Only a rolled-back write can reach this path. Never repoll the node.
-    for batch in batches:
-        if not await _save_usage([batch], now, recover=True):
-            logger.error(
-                "Traffic rejected for node %s (inconsistent records)", batch[0]
-            )
+    # Propagate staging errors only after accounting for the healthy replies.
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 def _write_usage(db, batches, now, recover):
     hour = now.replace(minute=0, second=0, microsecond=0)
     totals = defaultdict(int)
-    for node_id, params, raw in batches:
+    for batch in batches:
+        node_id, params, raw = batch.node_id, batch.samples, batch.raw
+        # The delete and increments commit together. A stale worker cannot
+        # claim a newer sample from the same node or apply this one twice.
+        claimed = db.execute(
+            delete(PendingUsage).where(
+                PendingUsage.node_id == node_id,
+                PendingUsage.token == batch.token,
+            )
+        )
+        if not claimed.rowcount:
+            continue
+        node_exists = True
         if recover:
-            if db.scalar(select(Node.id).where(Node.id == node_id)) is None:
-                logger.warning("Skipping traffic for missing node %s", node_id)
-                continue
+            node_exists = (
+                db.scalar(select(Node.id).where(Node.id == node_id))
+                is not None
+            )
+            if not node_exists:
+                logger.warning(
+                    "Preserving user traffic for missing node %s", node_id
+                )
             ids = {p["uid"] for p in params}
             existing = set()
             for group in batched(ids, 900):
@@ -162,47 +242,39 @@ def _write_usage(db, batches, now, recover):
                 )
                 params = [p for p in params if p["uid"] in existing]
 
-        record_node_stats(db, node_id, raw, hour)
-        if params:
-            record_user_usage_logs(db, params, node_id, hour)
-            for param in params:
-                totals[param["uid"]] += param["value"]
+        if node_exists:
+            record_node_stats(db, node_id, raw, hour)
+            if params:
+                record_user_usage_logs(db, params, node_id, hour)
+        for param in params:
+            totals[param["uid"]] += param["value"]
 
     if not totals:
         return []
     changes = [{"id": uid, "value": value} for uid, value in totals.items()]
-    notifications = usage_notifications(db, changes)
+    notifications = usage_notifications(db, changes, now)
     stmt = update(User).values(
-        used_traffic=User.used_traffic + bindparam("value"),
+        used_traffic=case(
+            (User.traffic_reset_at > now, User.used_traffic),
+            else_=User.used_traffic + bindparam("value"),
+        ),
         lifetime_used_traffic=User.lifetime_used_traffic + bindparam("value"),
-        online_at=now,
+        online_at=case((User.online_at > now, User.online_at), else_=now),
     )
     db.execute(stmt, changes, execution_options={"synchronize_session": None})
     return notifications
 
 
 async def _save_usage(batches, now, recover=False):
-    for attempt in range(2):
-        with GetDB() as db:
-            try:
-                notifications = _write_usage(db, batches, now, recover)
-            except (IntegrityError, StaleDataError):
-                db.rollback()
-                return False
-            except (OperationalError, PoolTimeout):
-                db.rollback()
-                if attempt:
-                    raise
-                logger.warning("Retrying rolled-back traffic write")
-            else:
-                # A failed commit may already have reached the database.
-                try:
-                    db.commit()
-                except Exception:
-                    logger.error(
-                        "Traffic commit failed or unconfirmed; skipping replay"
-                    )
-                    raise
-                send_notifications(notifications)
-                return True
-        await asyncio.sleep(0.25)
+    def write(db):
+        try:
+            return _write_usage(db, batches, now, recover)
+        except (IntegrityError, StaleDataError):
+            db.rollback()
+            return None
+
+    notifications = await _transaction(write)
+    if notifications is None:
+        return False
+    send_notifications(notifications)
+    return True

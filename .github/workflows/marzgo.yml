@@ -1,0 +1,91 @@
+name: Marzgo compatibility
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'alembic.ini'
+      - 'requirements.txt'
+      - 'main.py'
+      - '.github/workflows/marzgo.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'app/**'
+      - 'alembic.ini'
+      - 'requirements.txt'
+      - 'main.py'
+      - '.github/workflows/marzgo.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marzgo-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    name: Real Xray (${{ matrix.panel }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        # Recheck the stable baseline on scheduled and manual runs.
+        panel: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["candidate","stable"]' || '["candidate"]') }}
+    steps:
+      - name: Check out panel
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: panel
+          ref: ${{ matrix.panel == 'stable' && 'b591ede70e527a07956324d8b470424403788d66' || github.sha }} # v0.8.1
+          persist-credentials: false
+      - name: Check out Marzgo v0.1.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/marzgo
+          ref: 5deb7ecc53c4ced1d1b8b29edc0512dcded995b3
+          path: marzgo
+          persist-credentials: false
+      - name: Check out the matching Python integration fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/marzgo
+          ref: 5e24fd0007dde9082b980d41a6a2ac1d8f84a81e
+          path: legacy
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: marzgo/go.mod
+          cache-dependency-path: marzgo/go.sum
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: panel/requirements.txt
+      - name: Install panel dependencies
+        run: python -m pip install -r panel/requirements.txt
+      - name: Verify Xray binaries and test both panel transports
+        working-directory: marzgo
+        run: |
+          set -euo pipefail
+          install_xray() {
+            local version="$1" digest="$2" dest="$RUNNER_TEMP/$3"
+            curl -fsSL --retry 3 "https://github.com/XTLS/Xray-core/releases/download/v$version/Xray-linux-64.zip" -o "$dest.zip"
+            printf '%s  %s\n' "$digest" "$dest.zip" | sha256sum --check
+            unzip -q "$dest.zip" -d "$dest"
+            chmod +x "$dest/xray"
+          }
+          install_xray 26.6.27 b3e5902d06d6282fe53cfa2fc426058b9aeaa429b2c812e20887cd47f26d08bf server
+          # Match Marzgo's separate client version for VLESS over WebSocket + TLS.
+          install_xray 26.11.9 b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 client
+          export XRAY_BIN="$RUNNER_TEMP/server/xray"
+          export XRAY_CLIENT_BIN="$RUNNER_TEMP/client/xray"
+          export PANEL_ROOT="$GITHUB_WORKSPACE/panel"
+          export PANEL_FIXTURES_DIR="$GITHUB_WORKSPACE/legacy/integration"
+          export PANEL_PYTHON="$(command -v python)"
+          go test -race -count=1 -v -run '^Test(PanelMembership|PanelConfigEdit|StandaloneNode|StandaloneTransports)$' ./test/integration

@@ -1,7 +1,8 @@
 import { format as prettyBytes } from "@chbphone55/pretty-bytes";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
-import { Card, ChartContainer } from "@marzneshin/common/components";
+import { Card } from "@marzneshin/common/components";
+import { ChartContainer } from "@marzneshin/common/components/ui/chart";
 import type { Overview } from "./overview.query";
 
 export function bytes(value: number) {

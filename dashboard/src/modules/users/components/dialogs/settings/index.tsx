@@ -12,16 +12,18 @@ import {
 } from "@marzneshin/common/components";
 import {
     UserServicesTable,
-    UserNodesUsageWidget,
     type UserType,
 } from "@marzneshin/modules/users";
-import { type FC } from "react";
+import { lazy, Suspense, type FC } from "react";
 import { useTranslation } from "react-i18next";
 import {
     SubscriptionActions,
     QRCodeSection,
     UserInfoTable,
 } from "./user-info";
+import { UsageGraphSkeleton } from "@marzneshin/libs/stats-charts/components/usage-graph-skeleton";
+
+const UserNodesUsageWidget = lazy(() => import("../../widgets/user-nodes-usage-widget"));
 
 interface UsersSettingsDialogProps extends SettingsDialogProps {
     entity: UserType | null;
@@ -73,7 +75,9 @@ export const UsersSettingsDialog: FC<UsersSettingsDialogProps> = ({
                                     <SubscriptionActions entity={entity} />
                                 </TabsContent>
                                 <TabsContent value="nodes-usage">
-                                    <UserNodesUsageWidget user={entity} />
+                                    <Suspense fallback={<UsageGraphSkeleton />}>
+                                        <UserNodesUsageWidget user={entity} />
+                                    </Suspense>
                                 </TabsContent>
                             </Tabs>
                         </ScrollArea>

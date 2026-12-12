@@ -1,17 +1,12 @@
-import { useState, FC } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-    SectionWidget,
-    ChartContainer,
-    Awaiting,
-    ChartTooltip,
-    ChartTooltipContent,
-    ChartConfig,
-} from "@marzneshin/common/components";
+import { SectionWidget, Awaiting } from "@marzneshin/common/components";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@marzneshin/common/components/ui/chart";
 import { XAxis, BarChart, YAxis, CartesianGrid, Bar } from "recharts"
 import { format as formatByte } from '@chbphone55/pretty-bytes';
 import { useNodesUsageQuery, NodeType } from "@marzneshin/modules/nodes";
 import {
+    UsageGraphSkeleton,
     useTransformDateUsageData,
     ChartDateInterval,
     SelectDateView,
@@ -26,11 +21,11 @@ const chartConfig = {
     },
 } satisfies ChartConfig
 
-export const NodesUsageWidget: FC<{ node: NodeType }> = ({ node }) => {
+export default function NodesUsageWidget({ node }: { node: NodeType }) {
     const { t } = useTranslation();
     const [timeRange, setTimeRange] = useState("1d")
     const { start, end } = useFromNowInterval(timeRange as ChartDateInterval);
-    const { data } = useNodesUsageQuery({ nodeId: node.id, start, end })
+    const { data, isFetching, isFetched } = useNodesUsageQuery({ nodeId: node.id, start, end })
     const chartData = useTransformDateUsageData(data.usages);
     const [totalAmount, totalMetric] = formatByte(data.total);
 
@@ -112,6 +107,8 @@ export const NodesUsageWidget: FC<{ node: NodeType }> = ({ node }) => {
                     </ChartContainer>
                 </SectionWidget>
             }
+            Skeleton={<UsageGraphSkeleton />}
+            isFetching={isFetching && !isFetched}
         />
     );
-};
+}

@@ -16,6 +16,9 @@ SQLALCHEMY_CONNECTION_POOL_SIZE = config(
 SQLALCHEMY_CONNECTION_MAX_OVERFLOW = config(
     "SQLALCHEMY_CONNECTION_MAX_OVERFLOW", default=-1, cast=int
 )
+SQLALCHEMY_SLOW_QUERY_MS = config(
+    "SQLALCHEMY_SLOW_QUERY_MS", default=0, cast=int
+)
 
 UVICORN_HOST = config("UVICORN_HOST", default="0.0.0.0")
 UVICORN_PORT = config("UVICORN_PORT", cast=int, default=8000)

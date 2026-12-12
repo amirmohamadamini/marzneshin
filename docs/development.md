@@ -105,7 +105,19 @@ Run `python -m pytest tests/test_node_recovery.py tests/test_node_tls.py tests/t
 
 On Windows, start the panel through `python main.py` to use the selector event loop. The default Windows proactor loop can hang at interpreter shutdown with an active `grpcio` stream. Test both recovery and process exit. Failed or cancelled restarts trigger a fresh snapshot without replaying the restart request.
 
-The recorder polls each node once per cycle. It writes user counters, node totals and hourly usage in one transaction and schedules threshold notifications after commit. A pre-commit operational failure gets one retry using the same samples. After an integrity or stale-row failure, the recorder retries by node and checks which users still exist. Node totals retain raw traffic for deleted users. Only existing accounts receive usage and hourly rows. Never automatically replay an uncertain commit. The protocol has no durable acknowledgement of panel persistence, so a process crash or sustained database outage can still lose usage. Recheck both rollback and lost-commit-response cases when changing this path.
+### Traffic recovery
+
+Alembic revision `bc728ddc061e` adds `pending_usage`. The recorder drains pending samples before polling again. Each poll uses one UTC cutoff for quota resets and hourly buckets. A failed initial save on one node is reported after the other saved samples are applied. It saves each nonempty reply with a unique token, timestamp, raw total and already weighted per-user deltas. One active recorder per database is required. The conditional delete and all counter increments share one transaction. If a commit response is lost, the next cycle reads the database to determine what remains. Threshold notifications run after commit and can still be missed on a crash.
+
+After an integrity or stale-row failure, the recorder retries by node and checks which users still exist. Node totals retain raw traffic for deleted users. Only existing accounts receive usage and hourly rows. Samples older than the last quota reset count toward lifetime traffic and history only. If the node was deleted, existing users still receive their counters without creating orphan node rows. The node protocol has no acknowledgement of panel persistence. A crash or database outage before the initial save can still lose a reply. Test first-save failures, application failures, lost replies and guarded downgrade before release.
+
+### Slow queries
+
+Set `SQLALCHEMY_SLOW_QUERY_MS` to a positive integer such as `250` and restart to log completed database cursor operations at or above that duration. Zero disables the hooks. The warning contains dialect, statement category, elapsed time and application call site where available. It excludes SQL and parameter values. It measures cursor execution only, excluding connection checkout, result processing and response serialization.
+
+### Compatibility workflow
+
+`.github/workflows/marzgo.yml` runs the real node and Xray integration suite for relevant pull requests and master pushes. Weekly and manual runs also test the pinned v0.8.1 panel. Update the reviewed Marzgo v0.1.2 commit, legacy fixture revision, Xray server and client checksums together when changing versions. Run the workflow manually to verify both panel versions. The stable node pin currently matches the reviewed development revision. It does not follow future branch changes automatically.
 
 ## Privacy review
 

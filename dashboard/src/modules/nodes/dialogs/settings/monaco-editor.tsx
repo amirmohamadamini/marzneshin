@@ -7,7 +7,11 @@
 import Editor, { loader } from "@monaco-editor/react";
 import type { ComponentProps } from "react";
 import { useTheme } from "@marzneshin/features/theme-switch";
-import * as monaco from "monaco-editor";
+// Keep the full editor UI, but register only the node configuration languages.
+import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
+import "monaco-editor/esm/vs/editor/edcore.main";
+import "monaco-editor/esm/vs/language/json/monaco.contribution";
+import "monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 

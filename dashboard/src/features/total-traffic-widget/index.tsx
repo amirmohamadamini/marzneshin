@@ -1,18 +1,12 @@
 import { useState, FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-    SectionWidget,
-    ChartContainer,
-    Awaiting,
-    ChartTooltip,
-    ChartTooltipContent,
-    ChartConfig,
-} from "@marzneshin/common/components";
+import { SectionWidget, Awaiting } from "@marzneshin/common/components";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@marzneshin/common/components/ui/chart";
 import { XAxis, BarChart, YAxis, CartesianGrid, Bar } from "recharts"
 import { format as formatByte } from '@chbphone55/pretty-bytes';
 import { useTotalTrafficQuery } from "./api";
-import { UsageGraphSkeleton } from "./components";
 import {
+    UsageGraphSkeleton,
     ChartDateInterval,
     SelectDateView,
     useTransformDateUsageData,
@@ -31,7 +25,7 @@ export const TotalTrafficsWidget: FC = () => {
     const { t } = useTranslation();
     const [timeRange, setTimeRange] = useState("1d")
     const { start, end } = useFromNowInterval(timeRange as ChartDateInterval);
-    const { data, isPending } = useTotalTrafficQuery({ start, end })
+    const { data, isFetching, isFetched } = useTotalTrafficQuery({ start, end })
     const chartData = useTransformDateUsageData(data.usages);
     const [totalAmount, totalMetric] = formatByte(data.total);
 
@@ -114,7 +108,7 @@ export const TotalTrafficsWidget: FC = () => {
                 </SectionWidget>
             }
             Skeleton={<UsageGraphSkeleton />}
-            isFetching={isPending}
+            isFetching={isFetching && !isFetched}
         />
     );
 };

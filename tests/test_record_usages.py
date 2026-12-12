@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.db.models import Node, NodeUsage, NodeUserUsage, User
+from app.db.models import Node, NodeUsage, NodeUserUsage, PendingUsage, User
 from app.models.notification import UserNotification
 from app.tasks import data_usage_percent_reached as threshold
 from app.tasks import record_usages
@@ -212,7 +212,10 @@ def test_usage_threshold_batches_queries_and_records_traffic_once(
         } == {uid: (starting_traffic.get(uid, 0) + 2, 102) for uid in user_ids}
 
 
-@pytest.mark.parametrize("failure", ["transient", "persistent", "commit"])
+@pytest.mark.parametrize(
+    "failure",
+    ["transient", "persistent", "commit", "stage_commit", "stage_retry"],
+)
 def test_usage_write_failures(recorder_db, monkeypatch, failure):
     engine, _ = recorder_db
     with Session(engine) as db:
@@ -236,14 +239,15 @@ def test_usage_write_failures(recorder_db, monkeypatch, failure):
     monkeypatch.setattr(threshold, "notify", notify)
     attempts = 0
 
-    if failure == "commit":
+    if failure in ("commit", "stage_commit"):
         commit = engine.dialect.do_commit
 
         def lose_reply(connection):
             nonlocal attempts
             attempts += 1
             commit(connection)
-            raise sqlite3.OperationalError("commit reply lost")
+            if attempts == (1 if failure == "stage_commit" else 2):
+                raise sqlite3.OperationalError("commit reply lost")
 
         monkeypatch.setattr(engine.dialect, "do_commit", lose_reply)
     else:
@@ -251,7 +255,12 @@ def test_usage_write_failures(recorder_db, monkeypatch, failure):
         @event.listens_for(engine, "after_cursor_execute")
         def fail_write(conn, cursor, statement, params, context, many):
             nonlocal attempts
-            if statement.startswith("UPDATE node_user_usages "):
+            target = (
+                "INSERT INTO pending_usage "
+                if failure == "stage_retry"
+                else "UPDATE node_user_usages "
+            )
+            if statement.startswith(target):
                 attempts += 1
                 if attempts == 1 or failure == "persistent":
                     raise OperationalError(
@@ -261,7 +270,7 @@ def test_usage_write_failures(recorder_db, monkeypatch, failure):
                     )
 
     async def record():
-        if failure == "transient":
+        if failure in ("transient", "stage_retry"):
             await record_usages.record_user_usages()
         else:
             with pytest.raises(OperationalError):
@@ -270,11 +279,14 @@ def test_usage_write_failures(recorder_db, monkeypatch, failure):
 
     asyncio.run(record())
     node.fetch_users_stats.assert_awaited_once()
-    assert attempts == (1 if failure == "commit" else 2)
-    assert notify.await_count == (1 if failure == "transient" else 0)
+    assert attempts == (1 if failure == "stage_commit" else 2)
+    assert notify.await_count == (
+        1 if failure in ("transient", "stage_retry") else 0
+    )
     with Session(engine) as db:
         user = db.get(User, 1)
-        saved = failure != "persistent"
+        saved = failure not in ("persistent", "stage_commit")
+        assert (db.get(PendingUsage, 11) is None) == saved
         assert user.used_traffic == (85 if saved else 79)
         assert user.lifetime_used_traffic == (106 if saved else 100)
         assert db.scalars(select(NodeUsage.downlink)).all() == (
@@ -306,12 +318,100 @@ def test_missing_record_does_not_discard_other_nodes_traffic(
     for node in nodes.values():
         node.fetch_users_stats.assert_awaited_once()
     with Session(engine) as db:
-        assert db.get(User, 1).used_traffic == 3
+        user = db.get(User, 1)
+        expected = 8 if missing == "node" else 3
+        assert user.used_traffic == expected
+        assert user.lifetime_used_traffic == expected
+        assert db.get(PendingUsage, 73) is None
         totals = {
             row.node_id: row.downlink for row in db.scalars(select(NodeUsage))
         }
         assert totals == ({11: 3, 73: 5} if missing == "user" else {11: 3})
         assert db.scalars(select(NodeUserUsage.used_traffic)).all() == [3]
+
+
+def test_recovery_respects_later_quota_reset(recorder_db, monkeypatch):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        db.add(
+            User(
+                id=1,
+                username="sample",
+                key="sample-key",
+                data_limit=100,
+                lifetime_used_traffic=120,
+            )
+        )
+        db.commit()
+    asyncio.run(record_usages.get_users_stats(11, make_node(2, [(1, 45)])))
+    newer = NOW + timedelta(hours=2)
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        user.traffic_reset_at = NOW + timedelta(hours=1)
+        user.used_traffic = 5
+        user.online_at = newer
+        db.commit()
+    notify = AsyncMock()
+    monkeypatch.setattr(threshold, "get_notification_manager", object)
+    monkeypatch.setattr(threshold, "notify", notify)
+
+    asyncio.run(record_usages.drain_pending_usage())
+    notify.assert_not_called()
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        assert user.used_traffic == 5
+        assert user.lifetime_used_traffic == 210
+        assert user.online_at == newer
+        assert db.get(PendingUsage, 11) is None
+        assert db.execute(
+            select(NodeUsage.created_at, NodeUsage.downlink)
+        ).one() == (HOUR, 45)
+        assert db.execute(
+            select(NodeUserUsage.created_at, NodeUserUsage.used_traffic)
+        ).one() == (HOUR, 90)
+
+
+def test_staging_failure_applies_healthy_samples_before_raising(
+    recorder_db, monkeypatch
+):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Node(id=11, name="one"),
+                Node(id=12, name="two"),
+                User(id=1, username="sample", key="sample-key"),
+            ]
+        )
+        db.commit()
+    nodes = {11: make_node(1, [(1, 7)]), 12: make_node(2, [(1, 9)])}
+    monkeypatch.setattr(record_usages.marznode, "nodes", nodes)
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def fail_stage(conn, cursor, statement, params, context, many):
+        if (
+            statement.startswith("INSERT INTO pending_usage ")
+            and params[0] == 11
+        ):
+            raise OperationalError(
+                statement, params, sqlite3.OperationalError("locked")
+            )
+
+    with pytest.raises(OperationalError):
+        asyncio.run(record_usages.record_user_usages())
+    for node in nodes.values():
+        node.fetch_users_stats.assert_awaited_once()
+    with Session(engine) as db:
+        assert db.scalar(select(PendingUsage.node_id)) is None
+        user = db.get(User, 1)
+        assert user.used_traffic == user.lifetime_used_traffic == 18
+        assert db.execute(
+            select(NodeUsage.node_id, NodeUsage.downlink)
+        ).one() == (12, 9)
+        assert db.execute(
+            select(NodeUserUsage.node_id, NodeUserUsage.used_traffic)
+        ).one() == (12, 18)
 
 
 @pytest.mark.parametrize("valid", [True, False], ids=["mixed", "all-missing"])
@@ -357,7 +457,9 @@ def test_missing_users_preserve_node_total_and_valid_usage(
         ] == ([(73, 1, HOUR, 200)] if valid else [])
 
 
-def test_poll_failure_is_logged_without_details(monkeypatch, caplog):
+def test_poll_failure_is_logged_without_details(
+    recorder_db, monkeypatch, caplog
+):
     node = make_node(1, [])
     node.fetch_users_stats.side_effect = ConnectionError("private details")
     healthy = make_node(1, [])
@@ -370,9 +472,90 @@ def test_poll_failure_is_logged_without_details(monkeypatch, caplog):
     assert "private details" not in caplog.text
 
 
-def test_poll_propagates_cancellation(monkeypatch):
+def test_poll_propagates_cancellation(recorder_db, monkeypatch):
     node = make_node(1, [])
     node.fetch_users_stats.side_effect = asyncio.CancelledError
     monkeypatch.setattr(record_usages.marznode, "nodes", {11: node})
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(record_usages.record_user_usages())
+
+
+def test_pending_usage_recovery_is_idempotent(recorder_db, monkeypatch):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Node(id=11, name="first"),
+                User(id=1, username="sample", key="sample-key"),
+            ]
+        )
+        db.commit()
+    node = make_node(2, [(1, 7)])
+    batch = asyncio.run(record_usages.get_users_stats(11, node))
+    # Simulate a fresh recorder after the process stopped before applying.
+    monkeypatch.setattr(record_usages.marznode, "nodes", {})
+    asyncio.run(record_usages.record_user_usages())
+    newer = asyncio.run(record_usages.get_users_stats(11, node))
+    assert asyncio.run(record_usages._save_usage([batch], NOW))
+    with Session(engine) as db:
+        assert db.get(PendingUsage, 11).token == newer.token
+        assert db.get(User, 1).used_traffic == 14
+    asyncio.run(record_usages.drain_pending_usage())
+    asyncio.run(record_usages.drain_pending_usage())
+    assert node.fetch_users_stats.await_count == 2
+    with Session(engine) as db:
+        assert db.get(PendingUsage, 11) is None
+        assert db.get(User, 1).used_traffic == 28
+        assert db.scalar(select(NodeUsage.downlink)) == 14
+        assert db.scalar(select(NodeUserUsage.used_traffic)) == 28
+
+
+def test_downgrade_requires_empty_pending_table(recorder_db):
+    engine, _ = recorder_db
+    config = Config(attributes={"connection": engine})
+    config.set_main_option(
+        "script_location",
+        str(Path(__file__).resolve().parents[1] / "app/db/migrations"),
+    )
+    asyncio.run(record_usages.get_users_stats(11, make_node(1, [(1, 5)])))
+    with pytest.raises(RuntimeError, match="Drain pending"):
+        command.downgrade(config, "57eba0a293f2")
+    with Session(engine) as db:
+        assert db.get(PendingUsage, 11).raw == 5
+    asyncio.run(record_usages.drain_pending_usage())
+    command.downgrade(config, "57eba0a293f2")
+    command.upgrade(config, "head")
+
+
+def test_blocked_sample_does_not_stop_other_nodes(recorder_db, monkeypatch):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Node(id=11, name="one"),
+                Node(id=12, name="two"),
+                User(id=1, username="sample", key="sample-key"),
+            ]
+        )
+        db.commit()
+    first = make_node(1, [(1, 7)])
+    second = make_node(1, [(1, 9)])
+    asyncio.run(record_usages.get_users_stats(11, first))
+    monkeypatch.setattr(
+        record_usages.marznode, "nodes", {11: first, 12: second}
+    )
+    original = record_usages._write_usage
+
+    def fail_one(db, batches, now, recover):
+        if batches[0].node_id == 11:
+            raise record_usages.StaleDataError()
+        return original(db, batches, now, recover)
+
+    monkeypatch.setattr(record_usages, "_write_usage", fail_one)
+    asyncio.run(record_usages.record_user_usages())
+    first.fetch_users_stats.assert_awaited_once()
+    second.fetch_users_stats.assert_awaited_once()
+    with Session(engine) as db:
+        assert db.get(PendingUsage, 11).raw == 7
+        assert db.get(PendingUsage, 12) is None
+        assert db.get(User, 1).used_traffic == 9

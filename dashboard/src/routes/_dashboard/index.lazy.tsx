@@ -1,6 +1,7 @@
 import { createLazyFileRoute } from '@tanstack/react-router'
 import { Page } from '@marzneshin/common/components'
-import { UsersStatsWidget, useUsersStatsQuery } from '@marzneshin/modules/users'
+import { UsersStatsWidget } from '@marzneshin/modules/users/components/widgets/users-stats-widget'
+import { useUsersStatsQuery } from '@marzneshin/modules/users'
 import { TotalTrafficsWidget } from '@marzneshin/features/total-traffic-widget'
 import { useTranslation } from 'react-i18next'
 import { FC } from 'react'

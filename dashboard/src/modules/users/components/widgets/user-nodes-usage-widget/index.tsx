@@ -1,30 +1,19 @@
-import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-    SectionWidget,
-    ChartLegendContent,
-    ChartContainer,
-    Awaiting,
-    ChartLegend,
-    ChartTooltip,
-    ChartTooltipContent,
-} from "@marzneshin/common/components";
+import { SectionWidget, Awaiting } from "@marzneshin/common/components";
+import { ChartLegendContent, ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent } from "@marzneshin/common/components/ui/chart";
 import { Area, AreaChart, CartesianGrid, YAxis, XAxis } from "recharts"
 import { useState } from "react";
-import { UserNodesUsageWidgetProps } from "./types";
 import { dateXAxisTicks, useFromNowInterval, SelectDateView, ChartDateInterval } from "@marzneshin/libs/stats-charts";
 import { useChartConfig, useTransformData } from "./hooks";
 import { format as formatByte } from '@chbphone55/pretty-bytes';
-import { useUserNodeUsagesQuery } from "@marzneshin/modules/users";
-import { UsageGraphSkeleton } from "./skeleton"
+import { useUserNodeUsagesQuery, type UserType } from "@marzneshin/modules/users";
+import { UsageGraphSkeleton } from "@marzneshin/libs/stats-charts/components/usage-graph-skeleton"
 
-export const UserNodesUsageWidget: FC<UserNodesUsageWidgetProps> = ({
-    user,
-}) => {
+export default function UserNodesUsageWidget({ user }: { user: UserType }) {
     const { t } = useTranslation();
     const [timeRange, setTimeRange] = useState("1d")
     const { start, end } = useFromNowInterval(timeRange as ChartDateInterval);
-    const { data, isPending } = useUserNodeUsagesQuery({ username: user.username, start, end })
+    const { data, isFetching, isFetched } = useUserNodeUsagesQuery({ username: user.username, start, end })
     const chartData = useTransformData(data);
     const config = useChartConfig(data);
     const [totalAmount, totalMetric] = formatByte(data.total);
@@ -131,7 +120,7 @@ export const UserNodesUsageWidget: FC<UserNodesUsageWidgetProps> = ({
                 </SectionWidget>
             }
             Skeleton={<UsageGraphSkeleton />}
-            isFetching={isPending}
+            isFetching={isFetching && !isFetched}
         />
     );
-};
+}

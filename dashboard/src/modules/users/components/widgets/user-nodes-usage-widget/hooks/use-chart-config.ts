@@ -1,6 +1,4 @@
-import {
-    ChartConfig,
-} from "@marzneshin/common/components";
+import { type ChartConfig } from "@marzneshin/common/components/ui/chart";
 import { UserNodeUsagesResponse } from "@marzneshin/modules/users";
 import { interpolateColors } from "@marzneshin/common/utils";
 import { interpolateRdBu } from "d3";

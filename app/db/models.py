@@ -489,6 +489,16 @@ class Node(Base):
         return [inbound.id for inbound in self.inbounds]
 
 
+class PendingUsage(Base):
+    # No foreign keys: removing a user or node must not erase a saved sample.
+    __tablename__ = "pending_usage"
+    node_id = Column(Integer, primary_key=True, autoincrement=False)
+    token = Column(String(32), nullable=False)
+    recorded_at = Column(DateTime, nullable=False)
+    raw = Column(BigInteger, nullable=False)
+    samples = Column(JSON, nullable=False)
+
+
 class NodeUserUsage(Base):
     __tablename__ = "node_user_usages"
     __table_args__ = (UniqueConstraint("created_at", "user_id", "node_id"),)

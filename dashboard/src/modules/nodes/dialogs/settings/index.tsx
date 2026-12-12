@@ -7,15 +7,17 @@ import {
     TabsTrigger,
     AlertCard,
 } from "@marzneshin/common/components";
-import type { FC } from "react";
+import { lazy, Suspense, type FC } from "react";
 import { useTranslation } from "react-i18next";
 import {
     NodeBackendType,
     NodeType,
     NodesDetailTable,
-    NodesUsageWidget
 } from "@marzneshin/modules/nodes";
 import { NodeBackendSetting } from "./node-backend-setting";
+import { UsageGraphSkeleton } from "@marzneshin/libs/stats-charts/components/usage-graph-skeleton";
+
+const NodesUsageWidget = lazy(() => import("../../nodes-usage-widget"));
 
 interface NodesSettingsDialogProps extends SettingsDialogProps {
     entity: NodeType;
@@ -79,7 +81,9 @@ export const NodesSettingsDialog: FC<NodesSettingsDialogProps> = ({
                         </h1>
                         <NodesDetailTable node={entity} />
                     </div>
-                    <NodesUsageWidget node={entity} />
+                    <Suspense fallback={<UsageGraphSkeleton />}>
+                        <NodesUsageWidget node={entity} />
+                    </Suspense>
                 </TabsContent>
             </Tabs>
         </SettingsDialog>

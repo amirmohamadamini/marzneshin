@@ -15,7 +15,9 @@ from app.notification import get_notification_manager, notify
 _USAGE_CHECK_BATCH_SIZE = 300
 
 
-def usage_notifications(db: Session, users_usage: list) -> list[UserResponse]:
+def usage_notifications(
+    db: Session, users_usage: list, recorded_at
+) -> list[UserResponse]:
     """Prepare notifications for users crossing the usage threshold."""
 
     if not users_usage:
@@ -45,6 +47,8 @@ def usage_notifications(db: Session, users_usage: list) -> list[UserResponse]:
                 db.query(User)
                 .filter(
                     User.id.in_(increases),
+                    User.traffic_reset_at.is_(None)
+                    | (User.traffic_reset_at <= recorded_at),
                     User.data_limit.isnot(None),
                     User.data_limit > 0,
                     (User.used_traffic / User.data_limit) * 100

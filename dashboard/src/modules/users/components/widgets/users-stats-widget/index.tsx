@@ -1,15 +1,8 @@
 import { FC } from 'react';
 import { UsersIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-    SectionWidget,
-    ChartConfig,
-    ChartContainer,
-    ChartTooltip,
-    ChartTooltipContent,
-    ChartLegend,
-    ChartLegendContent,
-} from "@marzneshin/common/components";
+import { SectionWidget } from "@marzneshin/common/components";
+import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent } from "@marzneshin/common/components/ui/chart";
 import { Label, Pie, PieChart } from "recharts"
 
 const chartConfig = {
