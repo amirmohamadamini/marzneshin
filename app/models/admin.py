@@ -49,7 +49,6 @@ class Admin(BaseModel):
 
 
 class AdminCreate(Admin):
-    username: str
     password: Password
 
     @property
@@ -62,24 +61,7 @@ class AdminResponse(Admin):
     users_data_usage: int
 
 
-class AdminModify(Admin):
-    password: Password
-    is_sudo: bool
-
-    @property
-    def hashed_password(self):
-        return (
-            _hash_password(self.password)
-            if self.password is not None
-            else None
-        )
-
-
-class AdminPartialModify(AdminModify):
-    """__annotations__ = {
-        k: v | None for k, v in AdminModify.__annotations__.items()
-    }"""
-
+class AdminPartialModify(Admin):
     password: Password | None = None
     username: str | None = None
     is_sudo: bool | None = None
@@ -89,9 +71,14 @@ class AdminPartialModify(AdminModify):
     service_ids: list | None = None
     subscription_url_prefix: str | None = None
 
+    @property
+    def hashed_password(self) -> str | None:
+        if self.password is None:
+            return None
+        return _hash_password(self.password)
+
 
 class AdminInDB(Admin):
-    username: str
     hashed_password: str
 
     def verify_password(self, plain_password: str) -> bool:

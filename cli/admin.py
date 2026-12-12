@@ -138,7 +138,7 @@ def update_admin(
         if not admin:
             utils.error(f'There\'s no admin with username "{username}"!')
 
-        crud.partial_update_admin(db, admin, _get_modify_model(admin))
+        crud.update_admin(db, admin, _get_modify_model(admin))
         utils.success(f'Admin "{username}" updated successfully.')
 
 
@@ -182,7 +182,7 @@ def import_from_env(
             ):
                 utils.error("Aborted.")
 
-            admin = crud.partial_update_admin(
+            admin = crud.update_admin(
                 db,
                 current_admin,
                 AdminPartialModify(password=password, is_sudo=True),

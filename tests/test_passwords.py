@@ -1,7 +1,11 @@
+from unittest.mock import Mock
+
 import bcrypt
 import pytest
 from pydantic import ValidationError
 
+from app.db import crud
+from app.db.models import Admin, Service
 from app.models.admin import AdminCreate, AdminInDB, AdminPartialModify
 
 
@@ -63,3 +67,32 @@ def test_invalid_passwords_are_rejected_on_write_and_login(password):
 def test_unusable_stored_hash_fails_closed(stored):
     admin = AdminInDB(username="sample", is_sudo=True, hashed_password=stored)
     assert not admin.verify_password("synthetic-تست")
+
+
+def test_partial_admin_updates_preserve_omitted_fields():
+    db = Mock()
+    service = Service(name="example")
+    admin = Admin(
+        username="sample",
+        hashed_password=LEGACY,
+        is_sudo=True,
+        enabled=False,
+        services=[service],
+        modify_users_access=False,
+    )
+    crud.update_admin(
+        db, admin, AdminPartialModify(is_sudo=False, password=None)
+    )
+    assert not admin.is_sudo
+    assert admin.hashed_password == LEGACY
+    assert admin.password_reset_at is None
+
+    updated = crud.update_admin(
+        db, admin, AdminPartialModify(password="changed")
+    )
+    assert updated.password_reset_at is not None
+    assert bcrypt.checkpw(b"changed", updated.hashed_password.encode())
+    assert not updated.is_sudo
+    assert not updated.enabled
+    assert not updated.modify_users_access
+    assert updated.services == [service]

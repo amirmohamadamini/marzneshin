@@ -945,20 +945,6 @@ def update_admin(
     return dbadmin
 
 
-def partial_update_admin(
-    db: Session, dbadmin: Admin, modified_admin: AdminPartialModify
-):
-    if modified_admin.is_sudo is not None:
-        dbadmin.is_sudo = modified_admin.is_sudo
-    if modified_admin.password is not None:
-        dbadmin.hashed_password = modified_admin.hashed_password
-        dbadmin.password_reset_at = datetime.utcnow()
-
-    db.commit()
-    db.refresh(dbadmin)
-    return dbadmin
-
-
 def remove_admin(db: Session, dbadmin: Admin):
     db.delete(dbadmin)
     db.commit()
