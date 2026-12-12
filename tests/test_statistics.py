@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.db import crud
 from app.db.models import Admin, Node, NodeUserUsage, User
 from app.dependencies import get_db
+from app.models.system import OverviewDays
 from app.models.user import UserExpireStrategy
 from app.routes import api_router
 from app.utils import auth
@@ -130,7 +131,7 @@ def statistics_engine(tmp_path_factory):
 
 
 @pytest.fixture
-def stats_request(statistics_engine, monkeypatch):
+def frozen_stats_time(monkeypatch):
     class FrozenDateTime(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -139,6 +140,10 @@ def stats_request(statistics_engine, monkeypatch):
             return NOW.replace(tzinfo=timezone.utc).astimezone(tz)
 
     monkeypatch.setattr(crud, "datetime", FrozenDateTime)
+
+
+@pytest.fixture
+def stats_request(statistics_engine, frozen_stats_time, monkeypatch):
     monkeypatch.setattr(auth, "get_secret_key", lambda: "statistics-test-key")
 
     def test_db():
@@ -289,6 +294,19 @@ def test_one_day_overview_has_24_utc_hourly_buckets(stats_request):
     ]
 
 
+def test_hourly_rankings_are_scoped_to_the_owner(stats_request):
+    status, owner = stats_request("alice", days=1)
+    assert status == 200
+    status, selected = stats_request(days=1, admin_id=2)
+    assert status == 200
+    assert selected["users"] == owner["users"]
+    assert [row["username"] for row in owner["users"]] == [
+        "alice-active",
+        "alice-limited",
+    ]
+    assert selected["series"] == owner["series"]
+
+
 @pytest.mark.parametrize("days", [30, 90])
 def test_long_overview_windows_use_utc_days(stats_request, days):
     status, data = stats_request(days=days)
@@ -298,6 +316,77 @@ def test_long_overview_windows_use_utc_days(stats_request, days):
     assert [row["timestamp"] for row in data["series"]] == [
         timestamp(TODAY - timedelta(days=days - 1 - i)) for i in range(days)
     ]
+    assert [row["traffic"] for row in data["series"]] == (
+        [0] * (days - 8) + [400, 40, 0, 0, 0, 0, 18, 79]
+    )
+
+
+def test_historical_usage_survives_removal_without_leaking_to_other_owners(
+    statistics_engine, frozen_stats_time
+):
+    start = TODAY - timedelta(days=89)
+    with Session(statistics_engine) as db:
+        db.add(User(id=8, username="removed", admin_id=4, removed=True))
+        db.flush()
+        db.add_all(
+            NodeUserUsage(
+                user_id=user_id, node_id=None, created_at=when, used_traffic=n
+            )
+            for user_id, when, n in [
+                (8, start - timedelta(seconds=1), 1000),
+                (8, start, 1),
+                (8, start + timedelta(hours=23, minutes=59), 2),
+                (8, start + timedelta(days=1), 4),
+                (8, NOW, 8),
+                (8, NOW + timedelta(seconds=1), 1000),
+                (None, NOW, 16),
+            ]
+        )
+        db.flush()
+        all_owners = crud.get_stats_overview(
+            db, OverviewDays.QUARTER, True, None
+        )
+        selected = crud.get_stats_overview(db, OverviewDays.QUARTER, True, 4)
+        regular = crud.get_stats_overview(db, OverviewDays.QUARTER, False, 4)
+
+    assert all_owners.traffic == 537 + 15 + 16
+    owners = {row.id: row for row in all_owners.admins}
+    assert owners[None].traffic == 11 + 16
+    assert owners[4].total == 0
+    assert owners[4].traffic == 15
+    assert selected.admins == all_owners.admins
+    assert regular.admins == [owners[4]]
+    assert regular.series == selected.series
+    assert [row.traffic for row in selected.series] == [3, 4] + [0] * 87 + [8]
+    assert selected.traffic == regular.traffic == 15
+    assert selected.users == regular.users == []
+    assert [(row.id, row.traffic) for row in selected.nodes] == [(None, 15)]
+    assert regular.nodes == []
+
+
+def test_user_ranking_limits_after_summing_across_nodes(
+    statistics_engine, frozen_stats_time
+):
+    with Session(statistics_engine) as db:
+        for i in reversed(range(12)):
+            user = User(id=20 + i, username=f"rank{i:02}", admin_id=4)
+            db.add_all(
+                NodeUserUsage(
+                    user=user,
+                    node_id=node_id,
+                    created_at=THIS_HOUR,
+                    used_traffic=traffic,
+                )
+                for node_id, traffic in [(11, 100), (12, 2 if i == 11 else 1)]
+            )
+        db.flush()
+        data = crud.get_stats_overview(db, OverviewDays.DAY, True, 4)
+
+    assert [(row.username, row.traffic) for row in data.users] == [
+        ("rank11", 102),
+        *((f"rank{i:02}", 101) for i in range(9)),
+    ]
+    assert data.traffic == 11 * 101 + 102
 
 
 @pytest.mark.parametrize("days", [0, 2, 91, "week"])

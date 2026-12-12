@@ -559,20 +559,46 @@ def get_stats_overview(
     usage = db.query(NodeUserUsage).filter(
         NodeUserUsage.created_at >= start, NodeUserUsage.created_at <= now
     )
-    user_usage = usage.outerjoin(NodeUserUsage.user)
     scoped_usage = usage
-    scoped_user_usage = user_usage
     if admin_id is not None:
-        scoped_usage = scoped_user_usage = user_usage.filter(
+        scoped_usage = usage.join(NodeUserUsage.user).filter(
             User.admin_id == admin_id
         )
 
-    # Usage is recorded hourly in UTC. Merge those totals into display buckets.
+    # Keep the UTC range on the indexed timestamp. For sudo, one pass
+    # supplies both the time series and per-node totals.
+    bucket = (
+        NodeUserUsage.created_at
+        if hourly
+        else func.date(NodeUserUsage.created_at, type_=Date)
+    )
+    first = start if hourly else start.date()
     bucket_totals = defaultdict(int)
-    for recorded_at, traffic in scoped_usage.with_entities(
-        NodeUserUsage.created_at, recorded_traffic
-    ).group_by(NodeUserUsage.created_at):
-        bucket_totals[(recorded_at - start) // step] += int(traffic)
+    node_totals = defaultdict(int)
+    if is_sudo:
+        grouped = (
+            scoped_usage.with_entities(
+                bucket.label("bucket"),
+                NodeUserUsage.node_id,
+                recorded_traffic.label("traffic"),
+            )
+            .group_by(bucket, NodeUserUsage.node_id)
+            .subquery()
+        )
+        rows = (
+            db.query(grouped.c.bucket, grouped.c.traffic, Node.id, Node.name)
+            .select_from(grouped)
+            .outerjoin(Node, Node.id == grouped.c.node_id)
+            .order_by(Node.id)
+        )
+        for recorded_at, traffic, node_id, name in rows:
+            bucket_totals[(recorded_at - first) // step] += int(traffic)
+            node_totals[node_id, name] += int(traffic)
+    else:
+        for recorded_at, traffic in scoped_usage.with_entities(
+            bucket, recorded_traffic
+        ).group_by(bucket):
+            bucket_totals[(recorded_at - first) // step] += int(traffic)
     series = [
         OverviewTrafficBucket(
             timestamp=int(
@@ -584,10 +610,31 @@ def get_stats_overview(
     ]
     total_traffic = sum(bucket.traffic for bucket in series)
 
+    def user_totals(query):
+        return (
+            query.with_entities(
+                NodeUserUsage.user_id, recorded_traffic.label("traffic")
+            )
+            .group_by(NodeUserUsage.user_id)
+            .subquery()
+        )
+
+    # Group by numeric ID before joining names. On MariaDB, scanning the
+    # user index in grouping order can read the entire history. Keep date
+    # range indexes available for filtering without forcing any index name.
+    totals = user_totals(
+        usage.with_hint(
+            NodeUserUsage, "USE INDEX FOR GROUP BY ()", dialect_name="mysql"
+        )
+    )
     if is_sudo:
-        for owner, traffic in user_usage.with_entities(
-            User.admin_id, recorded_traffic
-        ).group_by(User.admin_id):
+        comparison = (
+            db.query(User.admin_id, func.sum(totals.c.traffic))
+            .select_from(totals)
+            .outerjoin(User, User.id == totals.c.user_id)
+            .group_by(User.admin_id)
+        )
+        for owner, traffic in comparison:
             admins.get(owner, unowned).traffic += int(traffic)
     else:
         admins[admin_id].traffic = total_traffic
@@ -595,30 +642,32 @@ def get_stats_overview(
     if is_sudo and (unowned.total or unowned.traffic):
         visible_admins.append(unowned)
 
+    # The comparison covers all owners, but the ranking is always scoped.
+    # For 24h, aggregate recent rows first to avoid walking each owned
+    # user's entire history. For longer ranges, restrict the input too.
+    if admin_id is not None and not hourly:
+        totals = user_totals(scoped_usage)
     top_users = (
-        scoped_user_usage.with_entities(User.username, recorded_traffic)
+        db.query(User.username, totals.c.traffic)
+        .join(totals, totals.c.user_id == User.id)
         .filter(User.removed.is_(False), User.username.is_not(None))
-        .group_by(User.username)
-        .order_by(recorded_traffic.desc(), User.username)
-        .limit(10)
     )
+    if admin_id is not None:
+        top_users = top_users.filter(User.admin_id == admin_id)
+    top_users = top_users.order_by(
+        totals.c.traffic.desc(), User.username
+    ).limit(10)
     users = [
         UserOverviewTraffic(username=username, traffic=int(traffic))
         for username, traffic in top_users
     ]
 
-    nodes = []
-    if is_sudo:
-        node_usage = (
-            scoped_usage.outerjoin(NodeUserUsage.node)
-            .with_entities(Node.id, Node.name, recorded_traffic)
-            .group_by(Node.id, Node.name)
-            .order_by(recorded_traffic.desc(), Node.id)
+    nodes = [
+        NodeOverviewTraffic(id=node_id, name=name, traffic=traffic)
+        for (node_id, name), traffic in sorted(
+            node_totals.items(), key=lambda item: -item[1]
         )
-        nodes = [
-            NodeOverviewTraffic(id=node_id, name=name, traffic=int(traffic))
-            for node_id, name, traffic in node_usage
-        ]
+    ]
 
     return SystemStatsOverview(
         admins=visible_admins,

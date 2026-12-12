@@ -110,7 +110,7 @@ dc exec -T marzneshin alembic current
 
 ## Returning to v0.8.0 from v0.8.1
 
-The Statistics page and traffic optimizations use existing records. No schema or index changes, new required settings or Marznode upgrades are needed. Both versions use Alembic head `57eba0a293f2`. Keep your working v0.8.0 image pinned locally and take the backup described above before switching.
+The Statistics page and traffic optimizations use existing records. The overview query changes are application-only. They require no database tuning, backfill or persistent cache. For rollback, restore the previous panel build and verify the same owner and reporting period against the healthy current database. No schema or index changes, new required settings or Marznode upgrades are needed. Both versions use Alembic head `57eba0a293f2`. Keep your working v0.8.0 image pinned locally and take the backup described above before switching.
 
 To return, stop the v0.8.1 panel and pause other writers. Confirm the revision and database integrity, then follow the rollback steps above with your saved v0.8.0 panel image and the **current healthy database**. Do not run an Alembic downgrade or restore an older snapshot over newer traffic. Compare user totals, hourly usage and notification settings after restart. The Statistics page is unavailable on v0.8.0.
 
