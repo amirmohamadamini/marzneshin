@@ -10,7 +10,7 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 ### Dependency refresh
 
-The dependency refresh after commit `771fc5b` does not change the database revision (`61b7ca2de5f4`), password format, signing key or node protocol. Before upgrading, back up persistent data, record the current image digest and retain the prior build. A moving tag alone cannot identify your previous image. Keep the existing database URL and storage mounts. For source installations use a fresh Python 3.12 virtual environment and rebuild the dashboard with the matching frozen lockfile.
+The dependency refresh after commit `771fc5b` does not change the database revision (`61b7ca2de5f4`), password format, signing key or node protocol. Before upgrading, back up persistent data, record the current image digest and retain the prior build. A moving tag alone cannot identify your previous image. Keep the existing database URL and storage mounts. For source installations use a fresh Python 3.15 environment (3.15.3 or later in that series) and rebuild the dashboard with Node 24, pnpm 9 and the matching frozen lockfile. Keep the Python 3.12 environment and its dashboard assets intact for rollback to `c8c4943`. Reinstall custom extensions for the new interpreter.
 
 To roll back this refresh alone, stop the candidate and restart the prior build with its matching dependencies and dashboard on the same revision. Check admin login, user counts and node status. Do not mix Python packages or frontend assets from the two builds. Returning to an older schema (including v0.8.1 or the quota-only nightly) still requires the separate stop, drain and downgrade procedure below.
 

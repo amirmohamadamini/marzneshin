@@ -3,8 +3,8 @@ FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae
 ENV PYTHONUNBUFFERED=1
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache python-3.12 py3.12-pip tzdata sqlite-libs \
-    && python3.12 -m venv /opt/venv
+    && apk add --no-cache 'python-3.15>=3.15.3_git20261211-r0' py3.15-pip tzdata sqlite-libs \
+    && python3.15 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app

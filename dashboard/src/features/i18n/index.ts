@@ -37,7 +37,8 @@ i18n
         react: {
             useSuspense: false,
         },
-        load: 'languageOnly',
+        load: 'all',
+        lowerCaseLng: true,
         detection: {
             order: ['localStorage', 'sessionStorage', 'cookie', 'navigator'],
         },
