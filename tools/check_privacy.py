@@ -50,11 +50,18 @@ def main(base, head):
         raise ValueError
     findings = set()
 
-    def check(text, source):
+    def check(text, source, *, pnpm_lock=False):
         for label, pattern in RULES.items():
             if re.search(pattern, text):
                 findings.add((source, label))
         for match in EMAIL.finditer(text):
+            # pnpm references end in a numeric release or prerelease version.
+            # Still check real domains, including ones beginning with digits.
+            if pnpm_lock and re.fullmatch(
+                r"[0-9]+[.][0-9]+[.][0-9]+(?:-[a-zA-Z]+[.][0-9]+)?",
+                match.group(1),
+            ):
+                continue
             if (
                 match.group(1).lower() not in SAFE_DOMAINS
                 and match[0] != "git@github.com"
@@ -114,9 +121,10 @@ def main(base, head):
             if PRIVATE_PATH.search(name):
                 findings.add((source, "private filename"))
             oid = meta.split()[3].decode()
-            if oid in seen:
+            pnpm_lock = name == "dashboard/pnpm-lock.yaml"
+            if (oid, pnpm_lock) in seen:
                 continue
-            seen.add(oid)
+            seen.add((oid, pnpm_lock))
             if int(git("cat-file", "-s", oid)) > LIMIT:
                 findings.add((source, "oversized file"))
                 continue
@@ -128,7 +136,7 @@ def main(base, head):
             except ValueError:
                 findings.add((source, "binary or non-UTF-8 file"))
                 continue
-            check(content, source)
+            check(content, source, pnpm_lock=pnpm_lock)
 
     for location, reason in sorted(findings):
         print(f"Privacy review failed at {location} ({reason})")

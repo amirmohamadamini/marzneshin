@@ -154,3 +154,25 @@ def test_redacts_sensitive_content(revision, value):
     repo, _ = revision
     (repo / "notes.txt").write_text(value, encoding="utf-8")
     assert_blocked(check(revision, commit(repo)), value)
+
+
+def test_lockfile_versions_are_not_email_addresses(revision):
+    repo, _ = revision
+    lock = repo / "dashboard/pnpm-lock.yaml"
+    lock.parent.mkdir()
+    packages = "widget" + "@" + "2.3.4(helper" + "@" + "1.0.0-beta.2)"
+    lock.write_text(packages, encoding="utf-8")
+    assert check(revision, commit(repo)).returncode == 0
+    (repo / "notes.txt").write_text(packages, encoding="utf-8")
+    assert_blocked(check(revision, commit(repo)), packages)
+
+
+@pytest.mark.parametrize(
+    "address", [PRIVATE_EMAIL, "contact" + "@" + "1.2.3.example.test"]
+)
+def test_lockfile_still_blocks_contact_addresses(revision, address):
+    repo, _ = revision
+    lock = repo / "dashboard/pnpm-lock.yaml"
+    lock.parent.mkdir()
+    lock.write_text("deprecated: contact " + address, encoding="utf-8")
+    assert_blocked(check(revision, commit(repo)), address)
