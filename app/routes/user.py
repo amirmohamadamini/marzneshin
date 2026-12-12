@@ -470,7 +470,7 @@ def get_user_usage(
 
 
 @router.put("/{username}/set-owner", response_model=UserResponse)
-def set_owner(
+async def set_owner(
     username: str, admin_username: str, db: DBDep, admin: SudoAdminDep
 ):
     db_user = crud.get_user(db, username)
@@ -482,6 +482,10 @@ def set_owner(
         raise HTTPException(status_code=404, detail="Admin not found")
 
     db_user = crud.set_owner(db, db_user, new_admin)
+    if db_user.activated != db_user.is_active:
+        db_user.activated = db_user.is_active
+        db.commit()
+        marznode.operations.update_user(db_user, remove=not db_user.activated)
     user = UserResponse.model_validate(db_user)
 
     logger.info(

@@ -1,9 +1,16 @@
 import re
-from typing import Annotated
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
 import bcrypt
 from fastapi.security import OAuth2PasswordBearer
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+)
 
 
 oauth2_scheme = OAuth2PasswordBearer(
@@ -56,9 +63,36 @@ class AdminCreate(Admin):
         return _hash_password(self.password)
 
 
+class QuotaSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["actual", "allocated"]
+    traffic_limit: int | None = Field(gt=0, le=2**63 - 1)
+    user_limit: int | None = Field(gt=0, le=2**31 - 1)
+    expires_at: datetime | None
+    monthly: bool
+    warning_percent: int = Field(ge=1, le=100)
+
+    @field_validator("expires_at")
+    @classmethod
+    def normalize_expiry(cls, value):
+        if value is not None and value.tzinfo:
+            return value.astimezone(timezone.utc)
+        return value
+
+
+class QuotaSummary(QuotaSettings):
+    used_traffic: int
+    reserved_traffic: int
+    user_count: int
+    status: Literal["active", "warning", "limited", "expired", "capacity"]
+
+
 class AdminResponse(Admin):
     id: int
     users_data_usage: int
+    quota: QuotaSummary | None = Field(
+        default=None, validation_alias="quota_summary"
+    )
 
 
 class AdminPartialModify(Admin):

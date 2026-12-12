@@ -3,6 +3,7 @@ from datetime import datetime
 
 from app import marznode
 from app.db import crud, GetDB, get_users
+from app.db.quotas import QuotaError
 from app.models.user import UserDataUsageResetStrategy
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,11 @@ async def reset_user_data_usage():
                 continue
 
             was_active = user.is_active
-            crud.reset_user_data_usage(db, user)
+            try:
+                crud.reset_user_data_usage(db, user)
+            except QuotaError:
+                db.rollback()
+                continue
             # make user active if limited on usage reset
             if user.is_active and not was_active:
                 marznode.operations.update_user(user)

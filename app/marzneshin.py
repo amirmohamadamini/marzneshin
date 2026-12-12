@@ -27,6 +27,8 @@ from app.config.env import (
     TASKS_RESET_USER_DATA_USAGE,
 )
 from app.dashboard import DashboardFiles
+from app.db.quotas import QuotaError
+from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
 from . import __version__, marznode
 from .routes import api_router
@@ -90,6 +92,13 @@ scheduler.add_job(
     seconds=TASKS_RECORD_USER_USAGES_INTERVAL,
 )
 scheduler.add_job(
+    review_admin_quotas,
+    "interval",
+    seconds=TASKS_REVIEW_USERS_INTERVAL,
+    coalesce=True,
+    max_instances=1,
+)
+scheduler.add_job(
     review_users,
     "interval",
     seconds=TASKS_REVIEW_USERS_INTERVAL,
@@ -109,6 +118,11 @@ scheduler.add_job(
     seconds=TASKS_RESET_USER_DATA_USAGE,
     coalesce=True,
 )
+
+
+@app.exception_handler(QuotaError)
+async def quota_error(request: Request, exc: QuotaError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(RequestValidationError)

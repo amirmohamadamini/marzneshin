@@ -1,5 +1,6 @@
 
 import { FetchOptions, ofetch } from 'ofetch';
+import i18n from 'i18next';
 import { useAuth } from '@marzneshin/modules/auth';
 
 export const $fetch = ofetch.create({
@@ -17,7 +18,13 @@ export const fetcher = <T = any>(
             Authorization: `Bearer ${token}`,
         };
     }
-    return $fetch<T>(url, ops);
+    return $fetch<T>(url, ops).catch((error) => {
+        const code = error.data?.detail;
+        if (typeof code === "string" && /^quota_[a-z_]+$/.test(code)) {
+            error.message = i18n.t(`quota.errors.${code}`, { defaultValue: error.message });
+        }
+        throw error;
+    });
 };
 
 export const fetch = fetcher;

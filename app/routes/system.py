@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
 
-from app.db import crud
+from app.db import crud, quotas
 from app.db.models import Admin as DBAdmin, Settings
 from app.db.models import Node
 from app.dependencies import (
@@ -11,6 +11,7 @@ from app.dependencies import (
     StartDateDep,
 )
 from app.models.node import NodeStatus
+from app.models.admin import QuotaSummary
 from app.models.settings import SubscriptionSettings, TelegramSettings
 from app.models.system import (
     UsersStats,
@@ -94,9 +95,20 @@ def get_stats_overview(
     overview = crud.get_stats_overview(db, days, admin.is_sudo, admin_id)
     if overview is None:
         raise HTTPException(status_code=404, detail="Admin not found")
+    overview.quota = _account_quota(db, admin_id)
     return overview
 
 
 @router.get("/stats/users", response_model=UsersStats)
 def get_users_stats(db: DBDep, admin: AdminDep):
-    return crud.get_users_stats(db, admin.is_sudo, admin.id)
+    stats = crud.get_users_stats(db, admin.is_sudo, admin.id)
+    if not admin.is_sudo:
+        stats.quota = _account_quota(db, admin.id)
+    return stats
+
+
+def _account_quota(db, admin_id):
+    account = db.get(DBAdmin, admin_id) if admin_id is not None else None
+    if account and not account.is_sudo and account.quota:
+        return QuotaSummary.model_validate(quotas.summary(db, account))
+    return None

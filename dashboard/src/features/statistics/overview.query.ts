@@ -1,3 +1,4 @@
+import type { AdminQuota } from "@marzneshin/modules/admins/types";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { fetch } from "@marzneshin/common/utils";
 
@@ -13,6 +14,7 @@ export type AdminStats = {
 };
 
 export type Overview = {
+    quota?: AdminQuota | null;
     admins: AdminStats[];
     traffic: number;
     series: { timestamp: number; traffic: number }[];

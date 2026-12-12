@@ -1,5 +1,22 @@
 
+export interface QuotaSettings {
+    mode: "actual" | "allocated";
+    traffic_limit: number | null;
+    user_limit: number | null;
+    expires_at: string | null;
+    monthly: boolean;
+    warning_percent: number;
+}
+
+export interface AdminQuota extends QuotaSettings {
+    used_traffic: number;
+    reserved_traffic: number;
+    user_count: number;
+    status: "active" | "warning" | "limited" | "expired" | "capacity";
+}
+
 export interface AdminType {
+    quota?: AdminQuota | null;
     id: number;
     username: string;
     enabled: boolean;

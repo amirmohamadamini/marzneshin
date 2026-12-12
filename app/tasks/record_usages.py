@@ -16,7 +16,16 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app import marznode
 from app.db import GetDB
-from app.db.models import Node, NodeUsage, NodeUserUsage, PendingUsage, User
+from app.db.models import (
+    Admin,
+    AdminQuota,
+    Node,
+    NodeUsage,
+    NodeUserUsage,
+    PendingUsage,
+    User,
+)
+from app.db.quotas import reset_monthly
 from app.marznode import MarzNodeBase
 from app.tasks.data_usage_percent_reached import (
     usage_notifications,
@@ -97,6 +106,25 @@ def record_node_stats(db, node_id, usage, created_at):
     db.execute(stmt)
 
 
+def _capture_quota_owners(db, samples):
+    # Snapshot ownership in the durable reply. Later transfers or deletions
+    # cannot move already reported traffic to another admin.
+    if db.scalar(select(AdminQuota.admin_id).limit(1)) is None:
+        return
+    owners = {}
+    for ids in batched({sample["uid"] for sample in samples}, 900):
+        rows = db.execute(
+            select(User.id, User.admin_id)
+            .join(AdminQuota, AdminQuota.admin_id == User.admin_id)
+            .join(Admin, Admin.id == User.admin_id)
+            .where(User.id.in_(ids), Admin.is_sudo.is_(False))
+        )
+        owners.update(rows.all())
+    for sample in samples:
+        if sample["uid"] in owners:
+            sample["admin_id"] = owners[sample["uid"]]
+
+
 async def get_users_stats(
     node_id: int, node: MarzNodeBase, recorded_at=None
 ) -> PendingUsage | None:
@@ -130,7 +158,13 @@ async def get_users_stats(
     )
 
     # Store each reply immediately, without waiting for slower nodes.
+    captured = False
+
     def stage(db):
+        nonlocal captured
+        if not captured:
+            _capture_quota_owners(db, params)
+            captured = True
         db.add(batch)
         db.flush()
         db.expunge(batch)
@@ -206,6 +240,7 @@ async def record_user_usages():
 def _write_usage(db, batches, now, recover):
     hour = now.replace(minute=0, second=0, microsecond=0)
     totals = defaultdict(int)
+    admin_totals = defaultdict(int)
     for batch in batches:
         node_id, params, raw = batch.node_id, batch.samples, batch.raw
         # The delete and increments commit together. A stale worker cannot
@@ -218,6 +253,11 @@ def _write_usage(db, batches, now, recover):
         )
         if not claimed.rowcount:
             continue
+        # Both modes charge consumption once. Allocated quotas additionally
+        # reserve the unspent part of each user's allowance at read time.
+        for sample in params:
+            if "admin_id" in sample:
+                admin_totals[sample["admin_id"]] += sample["value"]
         node_exists = True
         if recover:
             node_exists = (
@@ -249,6 +289,33 @@ def _write_usage(db, batches, now, recover):
         for param in params:
             totals[param["uid"]] += param["value"]
 
+    if admin_totals:
+        # A previous month's pending batch only affects lifetime consumption.
+        reset_monthly(db, datetime.utcnow())
+        stmt = (
+            update(AdminQuota)
+            .where(
+                AdminQuota.admin_id == bindparam("owner"),
+                AdminQuota.admin_id.in_(
+                    select(Admin.id).where(Admin.is_sudo.is_(False))
+                ),
+            )
+            .values(
+                used_traffic=case(
+                    (AdminQuota.reset_at > now, AdminQuota.used_traffic),
+                    else_=AdminQuota.used_traffic + bindparam("value"),
+                ),
+                lifetime_used_traffic=AdminQuota.lifetime_used_traffic
+                + bindparam("value"),
+            )
+        )
+        db.connection().execute(
+            stmt,
+            [
+                {"owner": owner, "value": value}
+                for owner, value in sorted(admin_totals.items())
+            ],
+        )
     if not totals:
         return []
     changes = [{"id": uid, "value": value} for uid, value in totals.items()]

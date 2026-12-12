@@ -8,9 +8,9 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 ## Development builds after v0.8.1
 
-The stable v0.8.1 instructions below still apply to that release. For builds containing revision `bc728ddc061e`, back up the database, stop any other panel processes and run the new image. Its startup runs `alembic upgrade head`. Source installations must run that command before starting the panel. The migration adds only the `pending_usage` table. No node upgrade is required. Run a single panel recorder per database.
+The stable v0.8.1 instructions below still apply to that release. For builds containing revision `bc728ddc061e`, back up the database, stop any other panel processes and run the new image. Its startup runs `alembic upgrade head`. Source installations must run that command before starting the panel. Revision `bc728ddc061e` adds `pending_usage`. Revision `27d1f6c2a8b3` adds admin quotas. Existing admins remain unlimited. No historical traffic is billed retroactively. Review finite user allowances before enabling allocated mode. See [admin quotas](development.md#admin-quotas). No node upgrade is required. Run a single panel recorder per database.
 
-For rollback from this revision, stop the panel and keep the database running. Using the **new** image or source environment with the same database configuration, drain saved samples and downgrade before starting the previous image. For example, with the Compose service named `marzneshin`, run these commands while it still points at the new image.
+**Back up before rollback.** Downgrading past the quota revision deletes quota settings and counters and restores eligible users suspended by quotas. To keep pending traffic recovery and remove only quotas, use target `bc728ddc061e` in the last command. For rollback to v0.8.1, stop the panel and keep the database running. Using the **new** image or source environment with the same database configuration, drain saved samples and downgrade before starting the previous image. For example, with the Compose service named `marzneshin`, run these commands while it still points at the new image.
 
 ```bash
 docker compose stop marzneshin

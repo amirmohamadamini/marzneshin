@@ -76,6 +76,12 @@ class Admin(Base):
     username = Column(String(32), unique=True, index=True)
     hashed_password = Column(String(128))
     users = relationship("User", back_populates="admin")
+    quota = relationship(
+        "AdminQuota",
+        uselist=False,
+        lazy="joined",
+        cascade="all, delete-orphan",
+    )
     services = relationship(
         "Service",
         secondary=admins_services,
@@ -121,6 +127,43 @@ class Admin(Base):
             .where(User.admin_id == cls.id)
             .correlate_except(User)
             .scalar_subquery()
+        )
+
+
+class AdminQuota(Base):
+    __tablename__ = "admin_quotas"
+
+    admin_id = Column(
+        Integer, ForeignKey("admins.id", ondelete="CASCADE"), primary_key=True
+    )
+    mode = Column(String(16), default="actual", nullable=False)
+    traffic_limit = Column(BigInteger)
+    user_limit = Column(Integer)
+    expires_at = Column(DateTime)
+    monthly = Column(Boolean, nullable=False, default=False)
+    warning_percent = Column(Integer, nullable=False, default=80)
+    used_traffic = Column(BigInteger, nullable=False, default=0)
+    lifetime_used_traffic = Column(BigInteger, nullable=False, default=0)
+    reset_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_notified = Column(Boolean, nullable=False, default=False)
+
+    def blocked(self, now):
+        return (self.expires_at is not None and self.expires_at <= now) or (
+            self.traffic_limit is not None
+            and self.used_traffic >= self.traffic_limit
+        )
+
+    @classmethod
+    def blocked_owners(cls, now):
+        return (
+            select(cls.admin_id)
+            .join(Admin, Admin.id == cls.admin_id)
+            .where(
+                Admin.is_sudo.is_not(True),
+                (cls.expires_at <= now)
+                | (cls.used_traffic >= cls.traffic_limit),
+            )
+            .correlate(None)
         )
 
 
@@ -206,7 +249,7 @@ class User(Base):
     usage_duration = Column(BigInteger)
     activation_deadline = Column(DateTime)
     admin_id = Column(Integer, ForeignKey("admins.id"))
-    admin = relationship("Admin", back_populates="users")
+    admin = relationship("Admin", back_populates="users", lazy="selectin")
     sub_updated_at = Column(DateTime)
     sub_last_user_agent = Column(String(512))
     sub_revoked_at = Column(DateTime)
@@ -250,6 +293,12 @@ class User(Base):
             and not self.expired
             and not self.data_limit_reached
             and not self.removed
+            and not (
+                self.admin
+                and not self.admin.is_sudo
+                and self.admin.quota
+                and self.admin.quota.blocked(datetime.utcnow())
+            )
         )
 
     @is_active.expression
@@ -259,6 +308,10 @@ class User(Base):
             ~cls.expired,
             ~cls.data_limit_reached,
             ~cls.removed,
+            cls.admin_id.is_(None)
+            | cls.admin_id.not_in(
+                AdminQuota.blocked_owners(datetime.utcnow())
+            ),
         )
 
     @property

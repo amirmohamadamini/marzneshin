@@ -107,6 +107,13 @@ def set_owner(
         ):
             utils.error("Aborted.")
 
-        crud.set_owner(db, user, dbadmin)
+        from app.db.quotas import QuotaError
+
+        try:
+            crud.set_owner(db, user, dbadmin)
+        except QuotaError as exc:
+            db.rollback()
+            utils.error(f"Cannot transfer user: {exc}")
+            return
 
         utils.success(f'{username}\'s owner successfully set to "{admin}".')

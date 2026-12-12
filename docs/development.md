@@ -130,3 +130,16 @@ The repository variable `PRIVACY_TOKEN_HASHES` contains whitespace-separated SHA
 ## Vendored scripts
 
 The default subscription page inlines QRCode.js. Preserve the full [upstream MIT notice](https://github.com/davidshimjs/qrcodejs/blob/04f46c6a0708418cb7b96fc563eacae0fbf77674/LICENSE) in its script comment. Verify the upstream file and rendered page when updating the library.
+
+## Admin quotas
+
+A sudo admin can edit quotas under **Admins → choose an admin → Quota**. Sudo accounts are exempt. Regular admins can see their own quota on Home and Statistics. Use `GET /api/admins/{username}/quota` to read it. Only sudo admins can use `PUT` on that route or `POST` to its `/reset` subpath. Traffic values in the API are bytes.
+
+- Actual mode charges measured usage. User allowances can add up to more than the admin limit.
+- Allocated mode also reserves the unused portion of each remaining user's allowance. Set finite user and admin traffic limits first. Adding a user, transferring ownership or resetting user usage must fit the budget. Removing a user frees unused allowance. Traffic already spent stays charged to the original owner.
+- Disabled and expired users still count toward the user cap. Removed users do not. Full capacity prevents additional assignments while existing users can spend their allowance.
+- Reaching the measured traffic limit or passing the expiration date suspends user access. Admin login and individual settings are preserved. Raising limits, extending expiration or resetting usage restores only eligible users. Enforcement follows traffic polling and periodic review, so some overrun is possible.
+- A manual reset clears the admin usage counter. Optional monthly resets run at the start of each UTC month. Neither resets individual user counters or removes reservations. The recorder associates samples with the owner at first save. Replay respects the reset boundary.
+- The default traffic warning is 80% including reservations. Configure a notification channel for delivery. The warning can fire again after usage drops below the threshold.
+
+See [migration and rollback](migration.md#development-builds-after-v081) before changing versions.

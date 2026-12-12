@@ -12,6 +12,12 @@ class Notification(BaseModel):
     created_at: float = dt.utcnow().timestamp()
 
 
+class AdminQuotaWarning(Notification):
+    action: str = "admin_quota_warning"
+    username: str
+    percent: int
+
+
 class UserNotification(Notification):
     user: UserResponse
 

@@ -4,12 +4,18 @@ from typing import Dict, Optional
 from aiogram import html
 
 from app.models.admin import Admin
-from app.models.notification import Notification, UserNotification
+from app.models.notification import (
+    Notification,
+    UserNotification,
+    AdminQuotaWarning,
+)
 from app.models.user import UserResponse
 from app.utils.system import readable_size
 
 
 def create_text(notif: Notification) -> str:
+    if isinstance(notif, AdminQuotaWarning):
+        return f"Admin <code>{html.quote(notif.username)}</code> has reached {notif.percent}% of the traffic budget."
     data = prepare_data(notif)
     A = UserNotification.Action
 

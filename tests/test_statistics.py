@@ -423,9 +423,31 @@ def test_users_stats_counts_visible_users_in_one_query(
 
     assert status == 200
     keys = ("total", "active", "on_hold", "expired", "limited", "online")
-    assert data == dict(zip(keys, expected, strict=True))
+    assert data == dict(zip(keys, expected, strict=True), quota=None)
     assert len(user_queries) == 1
 
 
 def test_users_stats_requires_authentication(stats_request):
     assert stats_request(None, stats="users")[0] == 401
+
+
+def test_current_quota_is_scoped_independently_of_chart_range(
+    stats_request, statistics_engine
+):
+    from app.db import quotas
+
+    with Session(statistics_engine) as db:
+        owner = db.get(Admin, 2)
+        q = quotas.configure(
+            db, owner, {"mode": "actual", "traffic_limit": 1000}
+        )
+        q.used_traffic = 500
+        db.commit()
+    assert stats_request("root")[1]["quota"] is None
+    own = stats_request("alice", days=1)[1]["quota"]
+    assert own["used_traffic"] == 500
+    assert stats_request("alice", stats="users")[1]["quota"] == own
+    assert stats_request("bob", stats="users")[1]["quota"] is None
+    assert stats_request("root", stats="users")[1]["quota"] is None
+    assert stats_request("root", admin_id=2, days=30)[1]["quota"] == own
+    assert stats_request("bob", admin_id=2)[0] == 403

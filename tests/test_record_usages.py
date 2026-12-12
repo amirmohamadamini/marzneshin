@@ -12,7 +12,15 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.db.models import Node, NodeUsage, NodeUserUsage, PendingUsage, User
+from app.db.models import (
+    Admin,
+    AdminQuota,
+    Node,
+    NodeUsage,
+    NodeUserUsage,
+    PendingUsage,
+    User,
+)
 from app.models.notification import UserNotification
 from app.tasks import data_usage_percent_reached as threshold
 from app.tasks import record_usages
@@ -508,6 +516,136 @@ def test_pending_usage_recovery_is_idempotent(recorder_db, monkeypatch):
         assert db.get(User, 1).used_traffic == 28
         assert db.scalar(select(NodeUsage.downlink)) == 14
         assert db.scalar(select(NodeUserUsage.used_traffic)) == 28
+
+
+@pytest.mark.parametrize("mode", ["actual", "allocated"])
+def test_saved_traffic_stays_with_original_owner(recorder_db, mode):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        for owner in (1, 2):
+            db.add(Admin(id=owner, username=f"owner{owner}"))
+            db.add(
+                AdminQuota(
+                    admin_id=owner,
+                    mode=mode,
+                    traffic_limit=1000,
+                    reset_at=HOUR,
+                )
+            )
+        for uid in (1, 2):
+            db.add(
+                User(
+                    id=uid,
+                    username=f"sample{uid}",
+                    key=f"key{uid}",
+                    admin_id=1,
+                    data_limit=100,
+                )
+            )
+        db.commit()
+    batch = asyncio.run(
+        record_usages.get_users_stats(11, make_node(2, [(1, 3), (2, 4)]))
+    )
+    with Session(engine) as db:
+        db.get(User, 1).admin_id = 2
+        db.delete(db.get(User, 2))
+        db.commit()
+    asyncio.run(record_usages.drain_pending_usage())
+    # A worker holding the previous token cannot charge it again.
+    asyncio.run(record_usages._save_usage([batch], NOW))
+    with Session(engine) as db:
+        first = db.get(AdminQuota, 1)
+        assert first.used_traffic == first.lifetime_used_traffic == 14
+        assert db.get(AdminQuota, 2).used_traffic == 0
+        assert db.get(User, 1).used_traffic == 6
+    asyncio.run(record_usages.get_users_stats(11, make_node(1, [(1, 9)])))
+    with Session(engine) as db:
+        db.get(AdminQuota, 2).reset_at = NOW + timedelta(hours=1)
+        db.commit()
+    asyncio.run(record_usages.drain_pending_usage())
+    with Session(engine) as db:
+        second = db.get(AdminQuota, 2)
+        assert second.used_traffic == 0
+        assert second.lifetime_used_traffic == 9
+        assert db.get(AdminQuota, 1).used_traffic == 14
+
+
+def test_unmetered_samples_are_not_billed_retroactively(recorder_db):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Node(id=11, name="first"),
+                Admin(id=1, username="owner"),
+                User(id=1, username="sample", key="sample-key", admin_id=1),
+            ]
+        )
+        db.commit()
+    asyncio.run(record_usages.get_users_stats(11, make_node(1, [(1, 9)])))
+    with Session(engine) as db:
+        db.add(AdminQuota(admin_id=1, mode="actual", reset_at=HOUR))
+        db.commit()
+    asyncio.run(record_usages.drain_pending_usage())
+    with Session(engine) as db:
+        assert db.get(AdminQuota, 1).lifetime_used_traffic == 0
+        assert db.get(User, 1).used_traffic == 9
+
+
+def test_admin_traffic_batches_and_monthly_rollover(recorder_db, monkeypatch):
+    engine, statements = recorder_db
+    with Session(engine) as db:
+        db.add(Node(id=11, name="first"))
+        db.add(Admin(id=1, username="owner"))
+        db.add(
+            AdminQuota(
+                admin_id=1,
+                monthly=True,
+                reset_at=NOW - timedelta(days=31),
+                used_traffic=50,
+                lifetime_used_traffic=70,
+            )
+        )
+        db.add_all(
+            User(id=i, username=f"user{i}", key=f"key{i}", admin_id=1)
+            for i in range(1, 1002)
+        )
+        db.commit()
+        db.connection().connection.driver_connection.setlimit(
+            sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999
+        )
+    node = make_node(2, [(i, 1) for i in range(1, 1002)])
+    monkeypatch.setattr(record_usages.marznode, "nodes", {11: node})
+    statements.clear()
+    asyncio.run(record_usages.record_user_usages())
+    assert sum("JOIN admin_quotas" in sql for sql in statements) == 2
+    with Session(engine) as db:
+        quota = db.get(AdminQuota, 1)
+        assert quota.used_traffic == 2002
+        assert quota.lifetime_used_traffic == 2072
+        assert quota.reset_at == datetime(2026, 1, 1)
+
+
+def test_sudo_promotion_before_replay_skips_billing(recorder_db):
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Node(id=11, name="first"),
+                Admin(id=1, username="owner"),
+                AdminQuota(admin_id=1, reset_at=HOUR),
+                User(id=1, username="sample", key="sample-key", admin_id=1),
+            ]
+        )
+        db.commit()
+    asyncio.run(record_usages.get_users_stats(11, make_node(1, [(1, 9)])))
+    with Session(engine) as db:
+        db.get(Admin, 1).is_sudo = True
+        db.commit()
+    asyncio.run(record_usages.drain_pending_usage())
+    with Session(engine) as db:
+        assert db.get(AdminQuota, 1).lifetime_used_traffic == 0
+        assert db.get(User, 1).used_traffic == 9
 
 
 def test_downgrade_requires_empty_pending_table(recorder_db):

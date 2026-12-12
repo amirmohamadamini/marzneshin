@@ -2,6 +2,8 @@ from enum import IntEnum
 
 from pydantic import BaseModel
 
+from app.models.admin import QuotaSummary
+
 
 class SystemStats(BaseModel):
     version: str
@@ -23,6 +25,7 @@ class SystemStats(BaseModel):
 
 
 class UsersStats(BaseModel):
+    quota: QuotaSummary | None = None
     total: int
     active: int
     on_hold: int
@@ -83,6 +86,7 @@ class OverviewTrafficBucket(BaseModel):
 
 
 class SystemStatsOverview(BaseModel):
+    quota: QuotaSummary | None = None
     admins: list[AdminOverviewStats]
     users: list[UserOverviewTraffic]
     nodes: list[NodeOverviewTraffic]

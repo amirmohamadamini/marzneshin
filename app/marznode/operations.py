@@ -20,7 +20,7 @@ def update_user(
         old_inbounds = set()
 
     node_inbounds = defaultdict(list)
-    if remove:
+    if remove or not user.is_active:
         for inb in user.inbounds:
             node_inbounds[inb.node_id]
     else:

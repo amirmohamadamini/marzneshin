@@ -7,7 +7,8 @@ from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_pagination import Page
 from fastapi_pagination.ext.sqlalchemy import paginate
 
-from app.db import Session, crud
+from app.db import Session, crud, quotas
+from app.tasks.admin_quotas import reconcile_users
 from app.db.models import Admin as DBAdmin, Service, User
 from app.dependencies import AdminDep, SudoAdminDep, DBDep
 from app.marznode.operations import update_user
@@ -18,6 +19,8 @@ from app.models.admin import (
     Token,
     AdminPartialModify,
     AdminResponse,
+    QuotaSettings,
+    QuotaSummary,
 )
 from app.models.service import ServiceResponse
 from app.models.user import UserResponse
@@ -40,12 +43,53 @@ def authenticate_admin(
     )
 
 
+def _with_quotas(db, admins):
+    summaries = quotas.summaries(db, admins)
+    for account in admins:
+        account.quota_summary = summaries.get(account.id)
+    return admins
+
+
+def _account(db, username):
+    account = crud.get_admin(db, username)
+    if account is None:
+        raise HTTPException(404, "Admin not found")
+    return account
+
+
+@router.get("/{username}/quota", response_model=QuotaSummary | None)
+def get_quota(username: str, db: DBDep, admin: AdminDep):
+    if not admin.is_sudo and username != admin.username:
+        raise HTTPException(403, "Access denied")
+    return quotas.summary(db, _account(db, username))
+
+
+@router.put("/{username}/quota", response_model=QuotaSummary)
+async def set_quota(
+    username: str, settings: QuotaSettings, db: DBDep, admin: SudoAdminDep
+):
+    account = _account(db, username)
+    quotas.configure(db, account, settings.model_dump())
+    db.commit()
+    reconcile_users(db, account.id)
+    return quotas.summary(db, account)
+
+
+@router.post("/{username}/quota/reset", response_model=QuotaSummary)
+async def reset_quota(username: str, db: DBDep, admin: SudoAdminDep):
+    account = _account(db, username)
+    quotas.reset(db, account)
+    db.commit()
+    reconcile_users(db, account.id)
+    return quotas.summary(db, account)
+
+
 @router.get("", response_model=Page[AdminResponse])
 def get_admins(db: DBDep, admin: SudoAdminDep, username: str | None = None):
     query = db.query(DBAdmin)
     if username:
         query = query.filter(DBAdmin.username.ilike(f"%{username}%"))
-    return paginate(db, query)
+    return paginate(db, query, transformer=lambda rows: _with_quotas(db, rows))
 
 
 @router.post("", response_model=Admin)
@@ -91,22 +135,18 @@ def get_admin(
     db: DBDep,
     admin: SudoAdminDep,
 ):
-    dbadmin = crud.get_admin(db, username)
-    if not dbadmin:
-        raise HTTPException(status_code=404, detail="Admin not found")
-    return dbadmin
+    dbadmin = _account(db, username)
+    return _with_quotas(db, [dbadmin])[0]
 
 
 @router.put("/{username}", response_model=AdminResponse)
-def modify_admin(
+async def modify_admin(
     username: str,
     modified_admin: AdminPartialModify,
     db: DBDep,
     admin: SudoAdminDep,
 ):
-    dbadmin = crud.get_admin(db, username)
-    if not dbadmin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    dbadmin = _account(db, username)
 
     # If a sudoer admin wants to edit another sudoer
     if username != admin.username and dbadmin.is_sudo:
@@ -115,8 +155,11 @@ def modify_admin(
             detail="You're not allowed to edit another sudoers account. Use marzneshin-cli instead.",
         )
 
+    was_sudo = dbadmin.is_sudo
     dbadmin = crud.update_admin(db, dbadmin, modified_admin)
-    return dbadmin
+    if was_sudo != dbadmin.is_sudo:
+        reconcile_users(db, dbadmin.id)
+    return _with_quotas(db, [dbadmin])[0]
 
 
 @router.get("/{username}/services", response_model=Page[ServiceResponse])
@@ -124,9 +167,7 @@ def get_admin_services(username: str, db: DBDep, admin: SudoAdminDep):
     """
     Get user services
     """
-    db_admin = crud.get_admin(db, username)
-    if not db_admin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    db_admin = _account(db, username)
 
     if db_admin.is_sudo or db_admin.all_services_access:
         query = db.query(Service)
@@ -145,9 +186,7 @@ def get_admin_users(username: str, db: DBDep, admin: SudoAdminDep):
     """
     Get user services
     """
-    db_admin = crud.get_admin(db, username)
-    if not db_admin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    db_admin = _account(db, username)
 
     query = (
         db.query(User)
@@ -160,9 +199,7 @@ def get_admin_users(username: str, db: DBDep, admin: SudoAdminDep):
 
 @router.post("/{username}/disable_users", response_model=AdminResponse)
 async def disable_users(username: str, db: DBDep, admin: SudoAdminDep):
-    db_admin = crud.get_admin(db, username)
-    if not db_admin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    db_admin = _account(db, username)
 
     if db_admin.is_sudo and db_admin.username != admin.username:
         raise HTTPException(
@@ -177,14 +214,12 @@ async def disable_users(username: str, db: DBDep, admin: SudoAdminDep):
         user.activated = False
     db.commit()
 
-    return db_admin
+    return _with_quotas(db, [db_admin])[0]
 
 
 @router.post("/{username}/enable_users", response_model=AdminResponse)
 async def enable_users(username: str, db: DBDep, admin: SudoAdminDep):
-    db_admin = crud.get_admin(db, username)
-    if not db_admin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    db_admin = _account(db, username)
 
     if db_admin.is_sudo and db_admin.username != admin.username:
         raise HTTPException(
@@ -199,14 +234,12 @@ async def enable_users(username: str, db: DBDep, admin: SudoAdminDep):
             user.activated = True
     db.commit()
 
-    return db_admin
+    return _with_quotas(db, [db_admin])[0]
 
 
 @router.delete("/{username}")
 def remove_admin(username: str, db: DBDep, admin: SudoAdminDep):
-    dbadmin = crud.get_admin(db, username)
-    if not dbadmin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    dbadmin = _account(db, username)
 
     if dbadmin.is_sudo:
         raise HTTPException(

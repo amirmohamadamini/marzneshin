@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple, Union
 from sqlalchemy import and_, update, select, func, cast, Date, or_, case
 from sqlalchemy.orm import Session
 
+from app.db import quotas
 from app.db.models import (
     JWT,
     TLS,
@@ -141,7 +142,7 @@ def get_node_users(
         .join(Inbound.services)
         .join(Service.users)
         .filter(Inbound.node_id == node_id)
-        .filter(User.activated == True)
+        .filter(User.activated == True, User.is_active)
     )
     return query.all()
 
@@ -747,6 +748,7 @@ def create_user(
     admin: Admin = None,
     allowed_services: list | None = None,
 ):
+    guard = quotas.before_change(db, admin.id if admin else None)
     service_ids = (
         [sid for sid in user.service_ids if sid in allowed_services]
         if allowed_services is not None
@@ -768,6 +770,7 @@ def create_user(
         note=user.note,
     )
     db.add(dbuser)
+    quotas.after_change(db, guard)
     db.commit()
     db.refresh(dbuser)
     return dbuser
@@ -787,6 +790,7 @@ def update_user(
     modify: UserModify,
     allowed_services: list | None = None,
 ):
+    guard = quotas.before_change(db, dbuser.admin_id)
     if modify.data_limit is not None:
         dbuser.data_limit = modify.data_limit or None
 
@@ -831,18 +835,21 @@ def update_user(
         )
     dbuser.edit_at = datetime.utcnow()
 
+    quotas.after_change(db, guard)
     db.commit()
     db.refresh(dbuser)
     return dbuser
 
 
 def reset_user_data_usage(db: Session, dbuser: User):
+    guard = quotas.before_change(db, dbuser.admin_id)
     dbuser.traffic_reset_at = datetime.utcnow()
 
     dbuser.used_traffic = 0
 
     db.add(dbuser)
 
+    quotas.after_change(db, guard)
     db.commit()
     db.refresh(dbuser)
     return dbuser
@@ -874,14 +881,28 @@ def reset_all_users_data_usage(db: Session, admin: Optional[Admin] = None):
     if admin:
         query = query.filter(User.admin == admin)
 
+    owners = sorted(
+        {
+            row[0]
+            for row in query.with_entities(User.admin_id).distinct()
+            if row[0] is not None
+        }
+    )
+    guards = [quotas.before_change(db, owner) for owner in owners]
+    now = datetime.utcnow()
     for db_user in query.all():
         db_user.used_traffic = 0
+        db_user.traffic_reset_at = now
+    for guard in guards:
+        quotas.after_change(db, guard)
 
     db.commit()
 
 
 def set_owner(db: Session, dbuser: User, admin: Admin):
+    guard = quotas.before_change(db, admin.id)
     dbuser.admin = admin
+    quotas.after_change(db, guard)
     db.commit()
     db.refresh(dbuser)
     return dbuser

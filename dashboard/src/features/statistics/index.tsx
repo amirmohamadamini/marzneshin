@@ -1,3 +1,4 @@
+import { QuotaSummary } from "@marzneshin/modules/admins/components/quota-summary";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, RefreshCw } from "lucide-react";
@@ -209,6 +210,7 @@ function OverviewPanel({ username, sudo }: { username: string; sudo: boolean }) 
                 </div>
             ) : (
                 <>
+                    {data?.quota && <QuotaSummary quota={data.quota} />}
                     {!data && <p className="sr-only" role="status">{t("stats.loading")}</p>}
                     <div aria-busy={!data} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                         {cards.map(([label, value, hint]) => (

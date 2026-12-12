@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetch } from "@marzneshin/common/utils";
-import { UsersQueryFetchKey } from "../..";
+import type { AdminQuota } from "@marzneshin/modules/admins/types";
 
 export interface UsersStatsResponse {
     total: number;
@@ -9,31 +9,15 @@ export interface UsersStatsResponse {
     expired: number;
     limited: number;
     online: number;
-    recent_subscription_updates: string[]
+    quota: AdminQuota | null;
 }
 
-export const UsersStatsDefault = {
-    total: 0,
-    active: 0,
-    on_hold: 0,
-    expired: 0,
-    limited: 0,
-    online: 0,
-    recent_subscription_updates: []
-}
-
-export async function fetchUsersStats(): Promise<UsersStatsResponse> {
-    return await fetch(`/system/stats/users`).then((result) => {
-        return result;
+export const useUsersStatsQuery = (username: string, isSudo: boolean) =>
+    useQuery({
+        queryKey: ["system", "stats", "users", username, isSudo],
+        queryFn: ({ signal }) => fetch<UsersStatsResponse>("/system/stats/users", { signal }),
+        refetchInterval: isSudo ? false : 30_000,
+        initialData: {
+            total: 0, active: 0, on_hold: 0, expired: 0, limited: 0, online: 0, quota: null,
+        },
     });
-}
-
-export const UsersStatsQueryFetchKey = "stats";
-
-export const useUsersStatsQuery = () => {
-    return useQuery({
-        queryKey: [UsersStatsQueryFetchKey, UsersQueryFetchKey],
-        queryFn: fetchUsersStats,
-        initialData: UsersStatsDefault
-    })
-}

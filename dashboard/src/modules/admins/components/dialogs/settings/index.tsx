@@ -1,66 +1,39 @@
-import { Trans } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import {
-  Awaiting,
-  SettingsInfoSkeleton,
-  SettingsDialogProps,
-  SettingsDialog,
+    SettingsInfoSkeleton,
+    type SettingsDialogProps,
+    SettingsDialog,
+    Tabs, TabsContent, TabsList, TabsTrigger,
 } from "@marzneshin/common/components";
-import { type AdminType } from "@marzneshin/modules/admins";
-import { type FC } from "react";
+import type { AdminType } from "../../../types";
 import { AdminInfoTable } from "./admin-info";
+import { AdminQuotaSettings } from "./quota-settings";
 
 interface AdminsSettingsDialogProps extends SettingsDialogProps {
-  entity: AdminType | null;
-  onClose: () => void;
-  isPending: boolean;
+    entity: AdminType | null;
+    onClose: () => void;
+    isPending: boolean;
 }
 
-export const AdminsSettingsDialog: FC<AdminsSettingsDialogProps> = ({
-  onOpenChange,
-  open,
-  entity,
-  onClose,
-  isPending,
-}) => {
-
-  return (
-    <SettingsDialog description={entity?.username} open={open} onClose={onClose} onOpenChange={onOpenChange}>
-      <Awaiting
-        Component={
-          entity ? (
-            <AdminInfoTable admin={entity} />
-          ) : (
-            <div><Trans i18nKey="notFound" /></div>
-          )
-        }
-        Skeleton={<SettingsInfoSkeleton />}
-        isFetching={isPending}
-      />
-    </SettingsDialog>
-  );
-};
-
-//
-//           <Tabs defaultValue="info" className="w-full h-full">
-//             <TabsList className="w-full bg-accent">
-//               <TabsTrigger className="w-full" value="info">
-//                 {t("admin_info")}
-//               </TabsTrigger>
-//               <TabsTrigger className="w-full" value="services">
-//                 {t("services")}
-//               </TabsTrigger>
-//               <TabsTrigger className="w-full" value="subscription">
-//                 {t("users")}
-//               </TabsTrigger>
-//             </TabsList>
-//             <TabsContent
-//               value="info"
-//               className="flex flex-col gap-2 w-full h-full"
-//             >
-//               <AdminInfoTable admin={entity} />
-//             </TabsContent>
-//             {/* <TabsContent value="services"> */}
-//               {/* <AdminServicesTable admin={entity} /> */}
-//             {/* </TabsContent> */}
-//             {/* <TabsContent value="users">Users</TabsContent> */}
-//           </Tabs>
+export function AdminsSettingsDialog({ entity, isPending, ...dialog }: AdminsSettingsDialogProps) {
+    const { t } = useTranslation();
+    return (
+        <SettingsDialog description={entity?.username} {...dialog}>
+            {isPending ? <SettingsInfoSkeleton /> : !entity ? t("notFound") :
+                entity.is_sudo ? <AdminInfoTable admin={entity} /> : (
+                    <Tabs key={entity.username} defaultValue="info">
+                        <TabsList className="w-full">
+                            <TabsTrigger className="flex-1" value="info">{t("admin_info")}</TabsTrigger>
+                            <TabsTrigger className="flex-1" value="quota">{t("quota.title")}</TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="info">
+                            <AdminInfoTable admin={entity} />
+                        </TabsContent>
+                        <TabsContent value="quota">
+                            <AdminQuotaSettings admin={entity} onCancel={() => dialog.onOpenChange(false)} />
+                        </TabsContent>
+                    </Tabs>
+                )}
+        </SettingsDialog>
+    );
+}
