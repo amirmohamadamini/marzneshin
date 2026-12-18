@@ -93,6 +93,8 @@ Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to 
 
 ## Release builds
 
+For v0.9.0, verify that the panel and dashboard versions match and that Alembic has one head at `61b7ca2de5f4`. Test upgrades from v0.8.1 and the [drain and downgrade procedure](migration.md#database-revisions) using disposable data.
+
 The [Package workflow](../.github/workflows/package.yml) builds the panel for Linux AMD64 and ARM64. Stable tags (`vX.Y.Z`) publish the version and `latest` to `ghcr.io/owner/repository-panel` using the lowercase repository path. The workflow mirrors the same image index to `docker.io/username/marzneshin` under both tags. Scheduled and manual nightly builds publish `nightly` to GHCR only.
 
 Before tagging, create the public `marzneshin` repository on Docker Hub. Set the GitHub Actions repository secrets `DOCKERHUB_USERNAME` to the Docker Hub account name and `DOCKERHUB_TOKEN` to a token with read and write access. Verify both registries report the same index digest and both platforms. Include the full immutable GHCR reference in the release notes. Check both Docker archives and the checksums in the short-lived `release-images` artifact before attaching them to the release.

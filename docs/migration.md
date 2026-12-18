@@ -6,7 +6,13 @@ These steps use Linux, Bash and Docker Compose v2 with the upstream installer's 
 
 If a reported user no longer exists, the panel preserves the raw node total and credits only existing users. This can cause node totals to exceed the sum of user rows. A failed manual restart triggers synchronization recovery. Check the backend configuration before retrying a timed-out request.
 
-## Development builds after v0.8.1
+## v0.9.0 upgrade
+
+For v0.8.1, take the backups below and retain the old image. Use the v0.9.0 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
+
+The upstream migration examples later in this guide target v0.8.1. Complete and verify that step before upgrading to v0.9.0. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.9.0.
+
+### Development builds after v0.8.1
 
 ### Browser security headers
 

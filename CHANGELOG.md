@@ -1,3 +1,21 @@
+# v0.9.0
+
+## Highlights
+
+- Set traffic budgets, user limits and expiration for individual admins. Existing admins start unlimited.
+- Review inactive users before manual removal and protect accounts from cleanup. No scheduled deletion runs.
+- Recover saved traffic samples after database errors and resynchronize nodes after failed restarts.
+- Regular admins see only their own users in service responses. Cross-owner integrations need sudo access.
+- The dashboard blocks iframe embedding. Check reverse proxies and custom integrations before upgrading.
+
+## Upgrade and rollback
+
+Read the [upgrade guide](docs/migration.md#v090-upgrade) before changing the panel image. Back up the database, deployment files and persistent storage. Keep the existing Marznode image. Stop other panel writers before starting v0.9.0.
+
+Startup upgrades v0.8.1 databases from `57eba0a293f2` to `61b7ca2de5f4`. Installations already at that revision can keep their database. Verify login, traffic counters, node synchronization and subscription links.
+
+To return to v0.8.1, stop the panel, back up current data, drain pending traffic and downgrade with the v0.9.0 image using the [rollback instructions](docs/migration.md#database-revisions). Downgrade removes quota and cleanup metadata. It cannot restore deleted users.
+
 # v0.8.1
 
 ## Highlights
