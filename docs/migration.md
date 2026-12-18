@@ -10,11 +10,11 @@ These steps use Linux, Bash and Docker Compose v2 with the upstream installer's 
 bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
 ```
 
-Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh?ref=master) before granting root access. The target is the [published release](../CHANGELOG.md), which shares the upstream schema. The later development changes below are outside this switch.
+Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh) before granting root access. The target is [v0.8.1](../CHANGELOG.md#v081), which shares the upstream schema. The [v0.9.0 schema upgrade](#v090-upgrade) is a separate step.
 
 - Use the default local Docker socket and the upstream SQLite layout with a running `marzneshin` service, one Compose file and its adjacent `.env`, host networking with a panel reachable on IPv4 loopback, a persistent panel bind mount and `sqlite:////var/lib/marzneshin/db.sqlite3`. For external databases, multiple files, custom mounts or startup commands, use the [manual checks](#check-compatibility-first).
 - Reserve space for backups. Pause automatic updates and other writers. Close public panel access during the switch. Secure an off-host copy of external proxy settings, certificates, integrations and node configuration. Keep secrets out of support tickets.
-- Select the project if prompted. Check the detected settings before confirming. The panel stops briefly for a consistent SQLite backup and switch. Keep the previous image and protected backup directory available locally. Avoid image pruning. The backup includes `image.tar`, `config/`, `data/` and `snapshot.sqlite3`. If the rollback image was pruned, run `sudo docker load -i /var/backups/marzneshin/current/image.tar` first. The tool disables automatic restart on the outgoing container while stopping Python. After interruption, use recovery before rebooting.
+- Select the project if prompted. Check the detected settings before confirming. The panel stops briefly for a consistent SQLite backup and switch. Keep the previous image and protected backup directory available locally. Avoid image pruning. The tool disables automatic restart on the outgoing container while stopping Python. After interruption, use recovery before rebooting.
 - Before reopening access, [verify login, subscriptions and traffic](#5-verify-before-reopening-access). Check reverse proxy and TLS behavior from an actual client.
 
 The helper rehearses Alembic on a network-isolated SQLite snapshot and checks integrity, foreign keys and row counts. It saves the previous image as `image.tar`, the project under `config/`, stopped panel storage under `data/` and a native `snapshot.sqlite3` in a unique directory under `/var/backups/marzneshin/`. An interrupted backup may be incomplete. Never share the directory or its state file. Both may contain credentials.
@@ -39,7 +39,13 @@ If recovery fails, keep access closed and retain the backup, local images and cu
 
 If a reported user no longer exists, the panel preserves the raw node total and credits only existing users. This can cause node totals to exceed the sum of user rows. A failed manual restart triggers synchronization recovery. Check the backend configuration before retrying a timed-out request.
 
-## Development builds after v0.8.1
+## v0.9.0 upgrade
+
+For v0.8.1, take the backups below and retain the old image. Use the v0.9.0 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
+
+The upstream migration examples later in this guide target v0.8.1. Complete and verify that step before upgrading to v0.9.0. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.9.0.
+
+### Development builds after v0.8.1
 
 ### Browser security headers
 
@@ -53,7 +59,7 @@ The dependency refresh after commit `771fc5b` does not change the database revis
 
 To roll back this refresh alone, stop the candidate and restart the prior build with its matching dependencies and dashboard on the same revision. Check admin login, user counts and node status. Do not mix Python packages or frontend assets from the two builds. Returning to an older schema (including v0.8.1 or the quota-only nightly) still requires the separate stop, drain and downgrade procedure below.
 
-The runtime image changes from Debian slim to Wolfi. The default panel startup still uses `sh`. Check any custom entrypoints, health checks or native extensions that depend on Bash, Debian tools or hard-coded Python paths before switching. Python runs from `/opt/venv`. Do not copy a previous virtual environment into the new container.
+The runtime image changes from Debian slim to Alpine 3.25 with musl. The image runs Alembic and starts Python directly without a shell. Use Python 3.14 for container extensions. Check any custom entrypoints, health checks or native extensions that depend on Bash, Debian tools or hard-coded Python paths before switching. Python runs from `/opt/venv`. Install musllinux wheels for custom native extensions. Do not copy a previous virtual environment into the new container.
 
 ### Service permissions
 

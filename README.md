@@ -1,6 +1,6 @@
 # Marzneshin
 
-Marzneshin manages VPN users, subscriptions, traffic limits and Marznode servers from one dashboard. This [fork of Marzneshin](https://github.com/marzneshin/marzneshin) adds per-admin statistics and a dark dashboard.
+Marzneshin manages VPN users, subscriptions, traffic limits and Marznode servers from one dashboard. This [fork of Marzneshin](https://github.com/marzneshin/marzneshin) adds per-admin statistics, traffic budgets and manual user cleanup.
 
 ## New installation
 
@@ -20,9 +20,11 @@ For the default SQLite installation, run this in Bash on the panel server.
 bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
 ```
 
-Schedule a short outage, pause automatic updates and stop other database writers. Review the detected installation before confirming. The switch targets stable v0.8.1 and keeps your database and nodes. Never run the installer over an existing panel.
+Schedule a short outage, pause automatic updates and stop other database writers. Review the detected installation before confirming. The switch keeps your database and nodes at the compatible v0.8.1 panel release. Never run the installer over an existing panel.
 
 Check admin login, node health and an existing subscription before reopening access. For other databases, custom deployments or unsupported protocols, see the [migration guide](docs/migration.md).
+
+For v0.9.0, follow the [separate schema upgrade](docs/migration.md#v090-upgrade) after verifying v0.8.1. The rollback command below works only before that upgrade.
 
 ## Roll back
 
