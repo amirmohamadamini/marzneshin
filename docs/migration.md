@@ -10,7 +10,7 @@ These steps use Linux, Bash and Docker Compose v2 with the upstream installer's 
 bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
 ```
 
-Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh) before granting root access. The target is [v0.8.1](../CHANGELOG.md#v081), which shares the upstream schema. The [v0.9.0 schema upgrade](#v090-upgrade) is a separate step.
+Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh) before granting root access. The target is [v0.8.1](../CHANGELOG.md#v081), which shares the upstream schema. The [v0.8.2 schema upgrade](#v082-upgrade) is a separate step.
 
 - Use the default local Docker socket and the upstream SQLite layout with a running `marzneshin` service, one Compose file and its adjacent `.env`, host networking with a panel reachable on IPv4 loopback, a persistent panel bind mount and `sqlite:////var/lib/marzneshin/db.sqlite3`. For external databases, multiple files, custom mounts or startup commands, use the [manual checks](#check-compatibility-first).
 - Reserve space for backups. Pause automatic updates and other writers. Close public panel access during the switch. Secure an off-host copy of external proxy settings, certificates, integrations and node configuration. Keep secrets out of support tickets.
@@ -39,11 +39,11 @@ If recovery fails, keep access closed and retain the backup, local images and cu
 
 If a reported user no longer exists, the panel preserves the raw node total and credits only existing users. This can cause node totals to exceed the sum of user rows. A failed manual restart triggers synchronization recovery. Check the backend configuration before retrying a timed-out request.
 
-## v0.9.0 upgrade
+## v0.8.2 upgrade
 
-For v0.8.1, take the backups below and retain the old image. Use the v0.9.0 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
+For v0.8.1, take the backups below and retain the old image. Use the v0.8.2 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
 
-The upstream migration examples later in this guide target v0.8.1. Complete and verify that step before upgrading to v0.9.0. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.9.0.
+The upstream migration examples later in this guide target v0.8.1. Complete and verify that step before upgrading to v0.8.2. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.8.2.
 
 ### Development builds after v0.8.1
 
