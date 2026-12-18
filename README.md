@@ -24,7 +24,7 @@ Schedule a short outage, pause automatic updates and stop other database writers
 
 Check admin login, node health and an existing subscription before reopening access. For other databases, custom deployments or unsupported protocols, see the [migration guide](docs/migration.md).
 
-For v0.9.0, follow the [separate schema upgrade](docs/migration.md#v090-upgrade) after verifying v0.8.1. The rollback command below works only before that upgrade.
+For v0.8.2, follow the [separate schema upgrade](docs/migration.md#v082-upgrade) after verifying v0.8.1. The rollback command below works only before that upgrade.
 
 ## Roll back
 
