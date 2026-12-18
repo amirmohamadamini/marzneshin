@@ -6,15 +6,15 @@ import pytest
 from tools import advisory_summary as policy
 
 
-def report(level, version="3.15.3_git20261211-r0"):
+def report(level, version="3.14.11-r0"):
     return {
-        "distro": {"name": "wolfi"},
+        "distro": {"name": "alpine"},
         "matches": [
             {
-                "vulnerability": {"id": "CVE-2026-115559", "severity": level},
+                "vulnerability": {"id": "CVE-2025-15367", "severity": level},
                 "artifact": {
                     "type": "apk",
-                    "name": "python-3.15",
+                    "name": "python3",
                     "version": version,
                 },
             }
@@ -75,6 +75,22 @@ def test_container_removed_on_copy_error(monkeypatch):
 
     monkeypatch.setattr(policy.subprocess, "run", run)
     with pytest.raises(OSError):
-        policy.verified_files([("imaplib.py", "unused")])
-    assert commands[0][2] == "fixture:/usr/lib/python3.15/imaplib.py"
+        policy.verified_files([("poplib.py", "unused")])
+    assert commands[0][2] == "fixture:/usr/lib/python3.14/poplib.py"
     assert commands[-1] == ["docker", "rm", "fixture"]
+
+
+def test_http_fix_requires_exact_package():
+    data = report("Low")
+    match = data["matches"][0]
+    match["vulnerability"]["id"] = "CVE-2026-103995"
+    _, blocked, files = policy.evaluate(data, True)
+    assert blocked == 0
+    assert {name for name, _ in files} == {"http/client.py"}
+    for field in ("version", "name", "type"):
+        original = match["artifact"][field]
+        match["artifact"][field] = "unknown"
+        assert policy.evaluate(data, True)[1] == 1
+        match["artifact"][field] = original
+    data["distro"]["name"] = "unknown"
+    assert policy.evaluate(data, True)[1] == 1

@@ -1,8 +1,10 @@
 # Marzneshin
 
-This project is a modified distribution of [Marzneshin](https://github.com/marzneshin/marzneshin), based on [upstream revision d3b25e2](https://github.com/marzneshin/marzneshin/commit/d3b25e23c4977c63eacc6aca591e0cdf0c2bcd68). Changes in v0.8.1 include the Statistics page, dashboard navigation, subscription templates and traffic accounting optimizations.
+This project is a modified distribution of [Marzneshin](https://github.com/marzneshin/marzneshin), based on [upstream revision d3b25e2](https://github.com/marzneshin/marzneshin/commit/d3b25e23c4977c63eacc6aca591e0cdf0c2bcd68).
 
-**v0.8.1** includes per-admin traffic comparisons, English and Persian statistics views and a dark dashboard. See [the release notes](CHANGELOG.md) for highlights and installation options.
+**v0.9.0** adds admin traffic budgets, manual user cleanup and recovery of saved traffic after failed writes. See the [release notes](CHANGELOG.md).
+
+**Upgrading from v0.8.1?** Back up first. Startup upgrades the database. Returning to v0.8.1 requires a [schema downgrade](docs/migration.md#database-revisions).
 
 **Moving from upstream Marzneshin?** Follow the [migration and rollback guide](docs/migration.md) before changing your panel image.
 
@@ -31,12 +33,12 @@ marznode manages and interacts with vpn backends (such as xray).
 
 For both Compose samples, set `MARZNODE_IMAGE` to your trusted Marznode image, including a tag or digest. For an existing installation, use the image already configured under `services.marznode.image`.
 
-For the [sample Compose file](docker-compose.yml), set `MARZNESHIN_IMAGE` to the full panel image reference in your local Compose environment. For example, replace `owner/repository` in `ghcr.io/owner/repository-panel:v0.8.1` with the lowercase path of the repository publishing the image. Existing deployments with an explicit image can keep their Compose file.
+For the [sample Compose file](docker-compose.yml), set `MARZNESHIN_IMAGE` to the full panel image reference in your local Compose environment. For example, replace `owner/repository` in `ghcr.io/owner/repository-panel:v0.9.0` with the lowercase path of the repository publishing the image. Existing deployments with an explicit image can keep their Compose file.
 
 For stable releases, you can also use the [Docker Hub mirror](https://hub.docker.com/r/amiramini/marzneshin). Verify the digest against the GitHub release before switching. Nightly images stay on GHCR.
 
 ```sh
-docker pull amiramini/marzneshin:v0.8.1
+docker pull amiramini/marzneshin:v0.9.0
 ```
 
 When running a standalone copy of `script.sh`, set `MARZNESHIN_REPO` to the publishing GitHub repository (`OWNER/REPOSITORY`) in the installer environment. A Git checkout can use its GitHub origin. For private repositories, authenticate Docker to GHCR first. Provide `GITHUB_TOKEN` through the environment for private script downloads and self-updates. Keep credentials out of commands and version control.

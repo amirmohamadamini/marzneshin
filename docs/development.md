@@ -6,7 +6,7 @@ The panel and CLI share the admin models in `app/models/admin.py`. Use the pinne
 
 ## Run locally
 
-Use Python 3.15.3 or a later 3.15 patch to match Docker and CI. From the repository root, create and activate a virtual environment and install the dependencies.
+Use Python 3.15.3 or a later 3.15 patch to match source CI. From the repository root, create and activate a virtual environment and install the dependencies.
 
 ```sh
 python -m venv .venv
@@ -93,6 +93,8 @@ Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to 
 
 ## Release builds
 
+For v0.9.0, verify that the panel and dashboard versions match and that Alembic has one head at `61b7ca2de5f4`. Test upgrades from v0.8.1 and the [drain and downgrade procedure](migration.md#database-revisions) using disposable data.
+
 The [Package workflow](../.github/workflows/package.yml) builds the panel for Linux AMD64 and ARM64. Stable tags (`vX.Y.Z`) publish the version and `latest` to `ghcr.io/owner/repository-panel` using the lowercase repository path. The workflow mirrors the same image index to `docker.io/username/marzneshin` under both tags. Scheduled and manual nightly builds publish `nightly` to GHCR only.
 
 Before tagging, create the public `marzneshin` repository on Docker Hub. Set the GitHub Actions repository secrets `DOCKERHUB_USERNAME` to the Docker Hub account name and `DOCKERHUB_TOKEN` to a token with read and write access. Verify both registries report the same index digest and both platforms. Include the full immutable GHCR reference in the release notes. Check both Docker archives and the checksums in the short-lived `release-images` artifact before attaching them to the release.
@@ -163,9 +165,9 @@ The Security checks workflow runs on pull requests to master, pushes to master a
 
 Grype checks repository manifests and locally built Linux AMD64 and ARM64 images on native runners. These jobs do not publish images or receive registry credentials. Failed scans, missing reports and failed non-root startup checks fail CI. Require the dependency check and both container checks on master alongside the documentation and privacy checks. Enable Dependabot alerts for ongoing monitoring. Low through critical and unclassified matches block merging. Negligible matches remain visible. Reports are retained for seven days even on policy failures.
 
-The only allowed backports are CVE-2026-115559 (medium) and CVE-2026-16052 (low) in Wolfi `python-3.15` build `3.15.3_git20261211-r0`. The image check verifies the installed files against the SHA-256 digests of the [IMAP](https://github.com/python/cpython/pull/161761) and [cookie](https://github.com/python/cpython/pull/161894) fixes. Other package versions or changed files require fresh review. Remove these exceptions when the package database catches up.
+For Alpine `python3` build `3.14.11-r0`, CI verifies two fixes by SHA-256 inside the built image. The [POP3 fix](https://github.com/python/cpython/commit/b234a2b67539f787e191d2ef19a7cbdce32874e7) for CVE-2025-15367 is backported using the checksum-pinned CPython 3.15.3 module. Alpine already ships the fixed [HTTP parser](https://github.com/python/cpython/issues/150751) for CVE-2026-103995. Other package versions or changed files require fresh review. Retire the POP3 overlay once Alpine ships the fix.
 
-The panel images use Python 3.15 on Wolfi. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Use Node 24, pnpm 9 and the committed dashboard lockfile together. Older development tools still call glob with callbacks. Keep the compatibility adapter in `dashboard/tools/glob-compat` until those consumers are upgraded. The formatter skips six historical migration files to keep their released contents intact.
+The panel images use Alpine 3.25’s Python 3.14 with musl. The runtime has no shell or package manager. Both architectures use signed `sqlite-libs` 3.55.0-r0 from Alpine edge. Return to the stable repository once both architectures provide the fix for CVE-2026-119586 (3.54.1-r1 or later). Use musllinux wheels for native extensions. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Use Node 24, pnpm 9 and the committed dashboard lockfile together. Older development tools still call glob with callbacks. Keep the compatibility adapter in `dashboard/tools/glob-compat` until those consumers are upgraded. The formatter skips six historical migration files to keep their released contents intact.
 
 To reproduce the non-root startup test with Docker Compose on a local Docker socket, build the dashboard, then run:
 
