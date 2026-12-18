@@ -17,9 +17,12 @@ COPY requirements.txt /requirements.txt
 RUN pip --python /opt/venv install --no-cache-dir --only-binary=:all: -r /requirements.txt
 
 # Only install the runtime dependencies. Keep the apk inventory for scanning.
-RUN apk --root /runtime --initdb --no-cache --keys-dir /etc/apk/keys \
+# Alpine 3.25 arm64 still supplies sqlite-libs 3.54.1-r0. Limit the
+# supplemental repository to the fixed, musl-only SQLite package.
+RUN echo '@sqlite https://dl-cdn.alpinelinux.org/alpine/edge/main' >> /etc/apk/repositories \
+    && apk --root /runtime --initdb --no-cache --keys-dir /etc/apk/keys \
         --repositories-file /etc/apk/repositories add \
-        alpine-release alpine-baselayout-data ca-certificates-bundle python3 tzdata \
+        alpine-release alpine-baselayout-data ca-certificates-bundle python3 tzdata sqlite-libs@sqlite=3.55.0-r0 \
     && mkdir -p /runtime/tmp && chmod 1777 /runtime/tmp
 
 # CPython b234a2b rejects control characters in POP3 commands. The file
