@@ -6,7 +6,7 @@ The panel and CLI share the admin models in `app/models/admin.py`. Use the pinne
 
 ## Run locally
 
-Use Python 3.15.3 or a later 3.15 patch to match Docker and CI. From the repository root, create and activate a virtual environment and install the dependencies.
+Use Python 3.15.3 or a later 3.15 patch to match source CI. From the repository root, create and activate a virtual environment and install the dependencies.
 
 ```sh
 python -m venv .venv
@@ -167,7 +167,7 @@ Grype checks repository manifests and locally built Linux AMD64 and ARM64 images
 
 The only allowed backports are CVE-2026-115559 (medium) and CVE-2026-16052 (low) in Wolfi `python-3.15` build `3.15.3_git20261211-r0`. The image check verifies the installed files against the SHA-256 digests of the [IMAP](https://github.com/python/cpython/pull/161761) and [cookie](https://github.com/python/cpython/pull/161894) fixes. Other package versions or changed files require fresh review. Remove these exceptions when the package database catches up.
 
-The panel images use Python 3.15 on Alpine 3.25 with musl. Use musllinux wheels for native extensions. The Wolfi backport checks above do not apply to Alpine. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Use Node 24, pnpm 9 and the committed dashboard lockfile together. Older development tools still call glob with callbacks. Keep the compatibility adapter in `dashboard/tools/glob-compat` until those consumers are upgraded. The formatter skips six historical migration files to keep their released contents intact.
+The panel images use Alpine 3.25’s Python 3.14 with musl. The runtime has no shell or package manager. Use musllinux wheels for native extensions. The Wolfi backport checks above do not apply to Alpine. Check that native runtime dependencies have compatible wheels for both architectures before changing the pins. Use Node 24, pnpm 9 and the committed dashboard lockfile together. Older development tools still call glob with callbacks. Keep the compatibility adapter in `dashboard/tools/glob-compat` until those consumers are upgraded. The formatter skips six historical migration files to keep their released contents intact.
 
 To reproduce the non-root startup test with Docker Compose on a local Docker socket, build the dashboard, then run:
 
