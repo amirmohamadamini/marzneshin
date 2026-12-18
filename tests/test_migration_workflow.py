@@ -51,6 +51,7 @@ class Workflow(unittest.TestCase):
             patch.object(m, "docker", side_effect=docker)
         )
         self.startPatch(patch.object(m.compose, "config", return_value={}))
+        self.startPatch(patch.object(m, "stop"))
         self.dc = self.startPatch(patch.object(m, "dc"))
         self.ready = self.startPatch(patch.object(m, "ready"))
         self.startPatch(
@@ -127,7 +128,7 @@ class Workflow(unittest.TestCase):
 
     def test_startup_failure(self):
         self.simulate()
-        self.dc.side_effect = [None, OSError(), None, None]
+        self.dc.side_effect = [OSError(), None]
         with self.assertRaises(OSError):
             m.migrate()
         self.assertFalse(self.current.exists())

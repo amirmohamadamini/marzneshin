@@ -89,8 +89,57 @@ def ready(file, project, env, image):
     raise RuntimeError("Panel authentication endpoint did not become ready.")
 
 
+def stop(file, project, expected=None):
+    cid = dc(file, project, "ps", "-q", SERVICE)
+    require(not expected or expected == cid, "Panel identity changed.")
+    if not cid:
+        return
+    # Both release images wrap Python in sh, which can swallow Docker's
+    # SIGTERM. Suppress automatic restart before signalling the app itself.
+    docker("update", "--restart=no", cid)
+    try:
+        docker(
+            "exec",
+            cid,
+            "python3",
+            "-c",
+            r"""
+import os, signal
+from pathlib import Path
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        if args[:2] == [b"python3", b"main.py"]:
+            os.kill(int(proc.name), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except FileNotFoundError:
+        pass
+""",
+        )
+    except RuntimeError:
+        # Docker exec can lose its connection when PID 1 exits.
+        pass
+    if docker("inspect", "-f", "{{.State.Running}}", cid) == "true":
+        dc(file, project, "stop", "-t", "60", SERVICE)
+    require(
+        docker("inspect", "-f", "{{.State.ExitCode}}", cid) in ("0", "143"),
+        "Panel shutdown failed. Check stored traffic before reopening access.",
+    )
+
+
 def start(file, project, env, image):
-    dc(file, project, "up", "-d", "--no-deps", "--pull", "never", SERVICE)
+    dc(
+        file,
+        project,
+        "up",
+        "-d",
+        "--force-recreate",
+        "--no-deps",
+        "--pull",
+        "never",
+        SERVICE,
+    )
     ready(file, project, env, image)
 
 
@@ -123,7 +172,7 @@ def rollback():
         == state["old"],
         "Restore the saved Docker image before retrying.",
     )
-    dc(file, project, "stop", "-t", "60", SERVICE)
+    stop(file, project)
     db.check(Path(state["database"]))
     replace(file, (folder / "previous").read_bytes())
     start(file, project, state["env"], state["old"])
@@ -233,12 +282,7 @@ def migrate():
     print("Backup:", folder, flush=True)
     CURRENT.symlink_to(folder)
     try:
-        dc(file, project, "stop", "-t", "60", SERVICE)
-        require(
-            docker("inspect", "-f", "{{.State.ExitCode}}", cid)
-            in ("0", "143"),
-            "Panel shutdown failed.",
-        )
+        stop(file, project, cid)
         shutil.copytree(data, folder / "data", symlinks=True)
         counts = db.backup(database, folder / "snapshot.sqlite3")
         require(
