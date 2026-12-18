@@ -22,7 +22,26 @@ services:
 YAML
 docker compose up -d
 curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:18188/dashboard/ >/dev/null
+# Add disposable records before and after the switch, and compare the
+# credentials without exposing their values to Actions logs.
+fixture() {
+  docker compose exec -T marzneshin python3 - "$1" <<'PYTHON'
+import hashlib, sqlite3, sys
+with sqlite3.connect("file:/var/lib/marzneshin/db.sqlite3?mode=rw", uri=True) as db:
+    if sys.argv[1] == "seed":
+        db.execute("INSERT INTO admins(username,hashed_password,is_sudo,created_at) VALUES ('fixture','test-only',1,CURRENT_TIMESTAMP)")
+    if sys.argv[1] == "change":
+        db.execute("UPDATE admins SET hashed_password='changed' WHERE username='fixture'")
+    expected = "changed" if sys.argv[1] in ("change","restored") else "test-only"
+    assert db.execute("SELECT hashed_password FROM admins WHERE username='fixture'").fetchone() == (expected,)
+    print(hashlib.sha256(repr(db.execute("SELECT secret_key,key,certificate FROM jwt,tls").fetchall()).encode()).hexdigest())
+PYTHON
+}
+keys=$(fixture seed)
 sudo python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes
 grep -Fq "$panel" compose.yml
+test "$(fixture verify)" = "$keys"
+test "$(fixture change)" = "$keys"
 sudo bash /var/backups/marzneshin/current/rollback.sh
+test "$(fixture restored)" = "$keys"
 test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q marzneshin)")" = "$(docker image inspect -f '{{.Id}}' "$legacy")"

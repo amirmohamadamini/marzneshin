@@ -133,6 +133,25 @@ class Workflow(unittest.TestCase):
             m.migrate()
         self.assertFalse(self.current.exists())
 
+    def test_refuse_unrelated_processes(self):
+        for image, mode in [
+            ("other", ""),
+            ("old", "host"),
+            ("old", "container:abc"),
+        ]:
+            with self.subTest(mode=mode), patch.object(
+                m, "dc", return_value="cid"
+            ), patch.object(
+                m,
+                "docker",
+                return_value=json.dumps(
+                    [{"Image": image, "HostConfig": {"PidMode": mode}}]
+                ),
+            ) as docker:
+                with self.assertRaises(RuntimeError):
+                    m.stop(self.file, "test", ("old",), "cid")
+                docker.assert_called_once_with("inspect", "cid")
+
     def test_missing_docker(self):
         with patch("subprocess.run", side_effect=FileNotFoundError()):
             with self.assertRaises((FileNotFoundError, RuntimeError)):

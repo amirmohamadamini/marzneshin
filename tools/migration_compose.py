@@ -104,6 +104,9 @@ def inspect_panel(file, project, cid):
         raise RuntimeError("The live environment differs from Compose.")
     if (
         not panel["State"]["Running"]
+        or panel["HostConfig"].get("PidMode") not in ("", None, "private")
+        or service.get("pid")
+        or service.get("privileged")
         or service.get("network_mode") != "host"
         or panel["HostConfig"]["NetworkMode"] != "host"
         or any(

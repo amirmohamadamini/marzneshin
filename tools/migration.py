@@ -89,11 +89,17 @@ def ready(file, project, env, image):
     raise RuntimeError("Panel authentication endpoint did not become ready.")
 
 
-def stop(file, project, expected=None):
+def stop(file, project, images, expected=None):
     cid = dc(file, project, "ps", "-q", SERVICE)
     require(not expected or expected == cid, "Panel identity changed.")
     if not cid:
         return
+    live = json.loads(docker("inspect", cid))[0]
+    require(
+        live["Image"] in images
+        and live["HostConfig"].get("PidMode") in ("", None, "private"),
+        "Unexpected panel image or shared PID namespace. Inspect the deployment.",
+    )
     # Both release images wrap Python in sh, which can swallow Docker's
     # SIGTERM. Suppress automatic restart before signalling the app itself.
     docker("update", "--restart=no", cid)
@@ -111,9 +117,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         args = (proc / "cmdline").read_bytes().split(b"\0")
         if args[:2] == [b"python3", b"main.py"]:
             os.kill(int(proc.name), signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    except FileNotFoundError:
+    except (ProcessLookupError, FileNotFoundError):
         pass
 """,
         )
@@ -172,7 +176,7 @@ def rollback():
         == state["old"],
         "Restore the saved Docker image before retrying.",
     )
-    stop(file, project)
+    stop(file, project, (state["old"], state["image"]))
     db.check(Path(state["database"]))
     replace(file, (folder / "previous").read_bytes())
     start(file, project, state["env"], state["old"])
@@ -269,6 +273,7 @@ def migrate():
                 project=project,
                 database=str(database),
                 old=old,
+                image=image,
                 tag=tag,
                 env=env,
             )
@@ -282,7 +287,7 @@ def migrate():
     print("Backup:", folder, flush=True)
     CURRENT.symlink_to(folder)
     try:
-        stop(file, project, cid)
+        stop(file, project, (old,), cid)
         shutil.copytree(data, folder / "data", symlinks=True)
         counts = db.backup(database, folder / "snapshot.sqlite3")
         require(
