@@ -1,0 +1,206 @@
+"""Switch only the panel, retaining its compatible live SQLite database."""
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import migration_compose as compose
+import migration_db as db
+
+ROOT = Path("/var/backups/marzneshin")
+CURRENT = ROOT / "current"
+IMAGE = "docker.io/amiramini/marzneshin@sha256:5610ec767bbef618d359d650229e55f491fb03db138cbf563472a6d0e408bf0f"
+SERVICE = "marzneshin"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def docker(*args):
+    return subprocess.check_output(
+        ["docker", *args], stderr=subprocess.DEVNULL, text=True
+    ).strip()
+
+
+def dc(file, project, *args):
+    return docker("compose", "-p", project, "-f", file, *args)
+
+
+def fingerprint(directory):
+    digest = hashlib.sha256()
+    for path in sorted(directory.rglob("*")):
+        require(not path.is_symlink(), "Resolve configuration symlinks first.")
+        if path.is_file():
+            digest.update(os.fsencode(path))
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def replace(file, content):
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as tmp:
+        tmp.write(content)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, file)
+
+
+def ready(file, project, env, image):
+    port = int(env.get("UVICORN_PORT", 8000))
+    host = env.get("UVICORN_HOST", "0.0.0.0")
+    require(host in ("0.0.0.0", "127.0.0.1"), "Expected local or wildcard IPv4.")
+    for _ in range(30):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        if env.get("UVICORN_SSL_CERTFILE"):
+            # No credentials are sent to this loopback liveness probe.
+            conn = http.client.HTTPSConnection(
+                "127.0.0.1", port, timeout=2, context=ssl._create_unverified_context()
+            )
+        try:
+            conn.request("GET", "/api/admins/current")
+            res = conn.getresponse()
+            if res.status in (401, 403) and "detail" in json.loads(res.read()):
+                cid = dc(file, project, "ps", "-q", SERVICE)
+                if cid and docker("inspect", "-f", "{{.Image}}", cid) == image:
+                    return
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        finally:
+            conn.close()
+        time.sleep(1)
+    raise RuntimeError("Panel authentication endpoint did not become ready.")
+
+
+def start(file, project, env, image):
+    dc(file, project, "up", "-d", "--no-deps", "--pull", "never", SERVICE)
+    ready(file, project, env, image)
+
+
+def rollback():
+    print("Recovering previous image with current database…")
+    folder = CURRENT.resolve(strict=True)
+    state = json.loads((folder / "state.json").read_text())
+    file = Path(state["file"])
+    project = state["project"]
+    require(file.read_bytes() in [(folder / name).read_bytes() for name in
+            ("original", "candidate", "previous")], "Compose changed. Review backup manually.")
+    require((file.parent / ".env").read_bytes() == (folder / "config/.env").read_bytes(),
+            "Environment changed. Review backup manually.")
+    require(docker("image", "inspect", "-f", "{{.Id}}", state["tag"]) == state["old"],
+            "Restore the saved Docker image before retrying.")
+    dc(file, project, "stop", "-t", "60", SERVICE)
+    db.check(Path(state["database"]))
+    replace(file, (folder / "previous").read_bytes())
+    start(file, project, state["env"], state["old"])
+    CURRENT.unlink()
+    print("Previous panel restored. Backup retained at", folder)
+
+
+def migrate():
+    require(not CURRENT.is_symlink() and not CURRENT.exists(),
+            "Active migration exists. Review current backup before retrying.")
+    docker("compose", "version")
+    file, project, cid = compose.discover()
+    data, env, old = original = compose.inspect_panel(file, project, cid)
+    database = data / "db.sqlite3"
+    require(not database.is_symlink(), "Database symlinks are unsupported.")
+    signature = fingerprint(file.parent)
+    db.check(database)
+    ready(file, project, env, old)
+    print("Checking published v0.8.1 on an isolated SQLite snapshot…")
+    docker("pull", IMAGE)
+    image = docker("image", "inspect", "-f", "{{.Id}}", IMAGE)
+    require(image != old, "Already running v0.8.1.")
+    size = sum(p.stat().st_size for root in (data, file.parent)
+               for p in root.rglob("*") if p.is_file())
+    image_size = int(docker("image", "inspect", "-f", "{{.Size}}", old))
+    require(shutil.disk_usage(ROOT).free > 3 * size + 2 * image_size + 100_000_000,
+            "Free more backup disk space.")
+    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+        copy = Path(temp) / "db.sqlite3"
+        counts = db.backup(database, copy)
+        docker("run", "--rm", "--network", "none", "-v", f"{temp}:/stage",
+               "-e", "SQLALCHEMY_DATABASE_URL=sqlite:////stage/db.sqlite3",
+               IMAGE, "alembic", "upgrade", "head")
+        require(db.check(copy) == counts, "Staging changed record counts.")
+    candidate = compose.candidate(file, project, IMAGE)
+    print(f"Project {project}, {file}, SQLite {database}, port {int(env.get('UVICORN_PORT',8000))}")
+    print("Pause other writers and deployments. Only the panel will restart.")
+    print("Rollback keeps live writes. It cannot undo deletions or external node changes.")
+    if input("Switch to v0.8.1? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    folder = Path(tempfile.mkdtemp(prefix="switch-", dir=ROOT))
+    tag = f"local/marzneshin:{folder.name}"
+    previous = compose.candidate(file, project, tag)
+    docker("tag", old, tag)
+    docker("save", "-o", folder / "image.tar", tag)
+    shutil.copytree(file.parent, folder / "config", symlinks=True)
+    for path in HERE.glob("migration*.py"):
+        shutil.copy2(path, folder)
+    (folder / "rollback.sh").write_text(
+        'set -eu\ncd "$(dirname "$0")"\nexec python3 -I migration.py rollback\n')
+    (folder / "original").write_bytes(file.read_bytes())
+    (folder / "candidate").write_bytes(candidate)
+    (folder / "previous").write_bytes(previous)
+    (folder / "state.json").write_text(json.dumps(dict(
+        file=str(file), project=project, database=str(database), old=old, tag=tag, env=env)))
+    require(signature == fingerprint(file.parent) and
+            original == compose.inspect_panel(file, project, cid),
+            "Deployment changed. Inspect it before retrying.")
+    print("Backup:", folder, flush=True)
+    CURRENT.symlink_to(folder)
+    try:
+        dc(file, project, "stop", "-t", "60", SERVICE)
+        require(docker("inspect", "-f", "{{.State.ExitCode}}", cid) in ("0", "143"),
+                "Panel shutdown failed.")
+        shutil.copytree(data, folder / "data", symlinks=True)
+        counts = db.backup(database, folder / "snapshot.sqlite3")
+        require(counts == db.check(database) and fingerprint(file.parent) == signature,
+                "Deployment changed during backup.")
+        replace(file, candidate)
+        start(file, project, env, image)
+        db.check(database)
+    except BaseException:
+        rollback()
+        raise
+    print("Panel ready. Verify login, subscriptions and nodes.")
+    print("Rollback: sudo bash", CURRENT / "rollback.sh")
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
+    try:
+        ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+        require(ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o077
+                and not ROOT.is_symlink(), "Use a private root-owned backup directory.")
+        with (ROOT / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if sys.argv[1:] == ["rollback"]:
+                require(CURRENT.resolve() == HERE, "This rollback is no longer active.")
+                rollback()
+            else:
+                migrate()
+    except BaseException as error:
+        print(str(error) if type(error) in (RuntimeError, ValueError) else
+              "Migration stopped. Check Docker, Compose, configuration and SQLite permissions.")
+        if CURRENT.is_symlink():
+            print("Review backup and retry recovery: sudo bash", CURRENT / "rollback.sh")
+        sys.exit(1)

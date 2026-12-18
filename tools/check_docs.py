@@ -13,6 +13,8 @@ SHARED = {
         "Dockerfile*",
         "docker-compose*.y*ml",
         "script.sh",
+        "migrate.sh",
+        "tools/migrat*.py",
         "tools/service-install.sh",
         ".github/workflows/package.yml",
     ),

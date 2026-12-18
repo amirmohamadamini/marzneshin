@@ -4,6 +4,39 @@ For an existing [Marzneshin](https://github.com/marzneshin/marzneshin) installat
 
 These steps use Linux, Bash and Docker Compose v2 with the upstream installer's default project. For a custom deployment, use your original project name, Compose files, environment and mounts throughout. If you run from source, follow the compatibility and backup checks below and rehearse the switch on an isolated copy before changing production.
 
+## Automated switch to stable v0.8.1
+
+```bash
+bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
+```
+
+Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh?ref=master) before granting root access. The target is the [published release](../CHANGELOG.md), which shares the upstream schema. The later development changes below are outside this switch.
+
+- Use the upstream SQLite layout with a running `marzneshin` service, one Compose file and its adjacent `.env`, host networking with a panel reachable on IPv4 loopback, a persistent panel bind mount and `sqlite:////var/lib/marzneshin/db.sqlite3`. For external databases, multiple files, custom mounts or startup commands, use the [manual checks](#check-compatibility-first).
+- Reserve space for backups. Pause automatic updates and other writers. Close public panel access during the switch. Secure an off-host copy of external proxy settings, certificates, integrations and node configuration. Keep secrets out of support tickets.
+- Select the project if prompted. Check the detected settings before confirming. The panel stops briefly for a consistent SQLite backup and switch. Keep the previous image and protected backup directory available locally. Avoid image pruning.
+- Before reopening access, [verify login, subscriptions and traffic](#5-verify-before-reopening-access). Check reverse proxy and TLS behavior from an actual client.
+
+The helper rehearses Alembic on a network-isolated SQLite snapshot and checks integrity, foreign keys and row counts. It saves the previous image as `image.tar`, the project under `config/`, stopped panel storage under `data/` and a native `snapshot.sqlite3` in a unique directory under `/var/backups/marzneshin/`. An interrupted backup may be incomplete. Never share the directory or its state file. Both may contain credentials.
+
+## Recovery
+
+If discovery fails, verify the project with `sudo docker compose ls`. Confirm that the running service matches its files and uses the expected persistent database. For a revision, protocol, key or integrity failure, investigate the source before retrying. Never bypass checks by stamping a revision or deleting rows.
+
+After a failed switch the tool attempts to restart the old panel. If the switch was interrupted or you need to reverse it, first ensure the migration process has ended. Run the saved command on the same host without downloading anything.
+
+```bash
+sudo bash /var/backups/marzneshin/current/rollback.sh
+```
+
+This returns to the previous panel using the **live database**. Committed changes since the switch remain, including deletions. Rollback cannot recover uncommitted traffic. Do not use this command after another schema upgrade or if the database may be damaged.
+
+The `current` link identifies an active switch and prevents another migration. Successful rollback removes the link and retains the uniquely named backup. If the previous image was pruned, run `sudo docker load -i /var/backups/marzneshin/current/image.tar` before retrying. If Compose or `.env` has changed, compare it privately with the backup and reconcile changes before running the helper again.
+
+If recovery fails, keep access closed and retain the backup, local images and current files. Resolve Docker access, storage or port conflicts before retrying. If the helper is missing or the database needs restoration, [recover manually](#roll-back) using the saved deployment and image. Restore a snapshot to separate storage and reconcile subsequent writes before resuming service. Never overwrite the live database with an old snapshot.
+
+## Operational notes
+
 If a reported user no longer exists, the panel preserves the raw node total and credits only existing users. This can cause node totals to exceed the sum of user rows. A failed manual restart triggers synchronization recovery. Check the backend configuration before retrying a timed-out request.
 
 ## Development builds after v0.8.1

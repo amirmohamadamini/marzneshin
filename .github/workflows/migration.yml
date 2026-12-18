@@ -7,6 +7,13 @@ on:
     branches: master
 
 jobs:
+  migration-workflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 -m unittest discover -s tests -p "test_migration_*.py"
+      - run: bash tests/smoke_switch.sh
+
   test:
     runs-on: ubuntu-latest
 

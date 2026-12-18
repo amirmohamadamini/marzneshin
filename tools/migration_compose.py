@@ -1,0 +1,156 @@
+"""Discover an upstream Compose panel without printing resolved secrets."""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+LABEL = "com.docker.compose."
+TARGET = "/var/lib/marzneshin"
+
+
+def docker(*args, content=None):
+    try:
+        return subprocess.run(
+            ["docker", *args],
+            input=content,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=60,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError(
+            "Check local Docker access, Compose v2 and the project files."
+        ) from None
+
+
+def discover():
+    ids = (
+        docker(
+            "ps",
+            "--no-trunc",
+            "--quiet",
+            "--filter",
+            f"label={LABEL}service=marzneshin",
+        )
+        .decode()
+        .split()
+    )
+    matches = []
+    for cid in ids:
+        labels = json.loads(docker("inspect", cid))[0]["Config"]["Labels"]
+        if labels.get(LABEL + "oneoff", "").lower() == "true":
+            continue
+        project = labels.get(LABEL + "project", "")
+        path = labels.get(LABEL + "project.config_files", "")
+        file = Path(path)
+        if (
+            re.fullmatch("[a-z0-9][a-z0-9_-]*", project)
+            and "," not in path
+            and file.is_absolute()
+            and str(file.parent) == labels.get(LABEL + "project.working_dir")
+            and file.is_file()
+            and not file.is_symlink()
+        ):
+            matches.append((file, project, cid))
+    if not matches:
+        raise ValueError("No running single-file Marzneshin Compose project.")
+    if len(matches) == 1:
+        return matches[0]
+    for index, (_, project, cid) in enumerate(matches, 1):
+        print(f"{index}. {project} ({cid[:12]})")
+    choice = input("Select the project number: ").strip()
+    if choice not in map(str, range(1, len(matches) + 1)):
+        raise ValueError("Invalid project number.")
+    return matches[int(choice) - 1]
+
+
+def config(file, project, content=None):
+    return json.loads(
+        docker(
+            "compose",
+            "--project-directory",
+            str(file.parent),
+            "-p",
+            project,
+            "-f",
+            str(file) if content is None else "-",
+            "config",
+            "--format",
+            "json",
+            content=content,
+        )
+    )
+
+
+def inspect_panel(file, project, cid):
+    service = config(file, project)["services"]["marzneshin"]
+    panel = json.loads(docker("inspect", cid))[0]
+    live = panel["Config"]
+    image = json.loads(docker("image", "inspect", panel["Image"]))[0]["Config"]
+    env = service.get("environment", {})
+    expected = dict(item.split("=", 1) for item in image.get("Env") or [])
+    expected.update(env)
+    if (
+        not panel["State"]["Running"]
+        or live["Image"] != service.get("image")
+        or dict(item.split("=", 1) for item in live["Env"]) != expected
+        or service.get("network_mode") != "host"
+        or panel["HostConfig"]["NetworkMode"] != "host"
+        or any(
+            service.get(k) for k in ("command", "entrypoint", "build", "user")
+        )
+        or any(
+            live.get(k) != image.get(k) for k in ("Cmd", "Entrypoint", "User")
+        )
+    ):
+        raise ValueError(
+            "Panel settings differ from standard Compose. See the manual guide."
+        )
+    volumes = service.get("volumes", [])
+    mounts = panel["Mounts"]
+    if (
+        len(volumes) != 1
+        or len(mounts) != 1
+        or mounts[0]["Type"] != "bind"
+        or volumes[0]["type"] != "bind"
+        or volumes[0]["target"] != TARGET
+        or mounts[0]["Destination"] != TARGET
+        or volumes[0]["source"] != mounts[0]["Source"]
+        or not mounts[0]["RW"]
+        or volumes[0].get("read_only")
+        or env.get("SQLALCHEMY_DATABASE_URL")
+        != f"sqlite:///{TARGET}/db.sqlite3"
+    ):
+        raise ValueError(
+            "Use the manual guide for custom mounts or databases."
+        )
+    data = Path(mounts[0]["Source"])
+    db = data / "db.sqlite3"
+    if data.resolve() != data or not db.is_file() or db.is_symlink():
+        raise ValueError("Check the SQLite bind mount and database file.")
+    return data, env, panel["Image"]
+
+
+def candidate(file, project, image):
+    before = config(file, project)
+    panel = before["services"]["marzneshin"]
+    panel["image"] = image
+    source = file.read_bytes()
+    block = re.search(
+        rb"(?m)^  marzneshin:[ \t]*\r?\n(?s:.*?)(?=^ {0,2}\S|\Z)",
+        source,
+    )
+    if block:
+        edited, count = re.subn(
+            rb"(?m)^    image:[ \t]*[^\r\n]+",
+            lambda m: b"    image: " + image.encode(),
+            block[0],
+        )
+        result = source[: block.start()] + edited + source[block.end() :]
+        if count == 1 and config(file, project, result) == before:
+            return result
+    raise ValueError(
+        "Cannot safely replace only the panel image. Use the manual guide."
+    )

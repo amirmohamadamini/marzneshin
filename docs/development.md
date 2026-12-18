@@ -79,6 +79,8 @@ Keep v0.8.1 interchangeable with v0.8.0 on the same database at Alembic head `57
 
 For traffic changes, test new and returning users, usage coefficients, threshold crossings and disabled notifications. Verify Home counters in both sudo and owner scope. Before release, run the candidate against a populated v0.8.0 test database. Switch back to v0.8.0 and verify it can read and increment traffic written by the candidate.
 
+The [automated migration](migration.md#automated-switch-to-stable-v081) targets the published stable image. Keep the target digest, SQLite schema checks and rollback compatibility aligned with that release. Test upgrades only on disposable Compose projects in an isolated Docker host. A simulated Docker run cannot verify image startup, traffic recording or live node synchronization.
+
 For deployment, follow the project documentation linked from the README and use the migration guide for the panel switch and rollback. [Project README](../README.md#docs) · [Migration guide](migration.md)
 
 ## Documentation review
