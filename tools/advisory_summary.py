@@ -9,15 +9,15 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-# CPython 3.15 backports (upstream PRs 161761 and 161894 respectively).
+# CPython fixes verified against v3.15.3 poplib and v3.14.11 http.client.
 BACKPORTS = {
-    ("CVE-2026-115559", "medium"): (
-        "imaplib.py",
-        "18b47ca17656420e36eeaddcfb172751a6b88478d5761a7b4d733c590a274de9",
+    ("CVE-2025-15367", "medium"): (
+        "poplib.py",
+        "a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f",
     ),
-    ("CVE-2026-16052", "low"): (
-        "http/cookies.py",
-        "bcb82cbcf4002a53d00796de80ff4deadf323990e386e57b8f789db886b05588",
+    ("CVE-2026-103995", "low"): (
+        "http/client.py",
+        "922e97c46c5aa11c8e740b04fa6067a70387e990515f2eede82f9ba4463b8efd",
     ),
 }
 
@@ -38,7 +38,7 @@ def verified_files(files):
         with tempfile.TemporaryDirectory() as directory:
             for name, digest in files:
                 target = Path(directory) / Path(name).name
-                source = f"{container}:/usr/lib/python3.15/{name}"
+                source = f"{container}:/usr/lib/python3.14/{name}"
                 subprocess.run(
                     ["docker", "cp", source, str(target)], check=True
                 )
@@ -67,10 +67,10 @@ def evaluate(report, image=False):
         if (
             image
             and backport
-            and report["distro"]["name"] == "wolfi"
+            and report["distro"]["name"] == "alpine"
             and package["type"] == "apk"
-            and package["name"] == "python-3.15"
-            and package["version"] == "3.15.3_git20261211-r0"
+            and package["name"] == "python3"
+            and package["version"] == "3.14.11-r0"
         ):
             files.add(backport)
         else:

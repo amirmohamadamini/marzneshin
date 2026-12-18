@@ -9,8 +9,14 @@ RUN pip --python /opt/venv install --no-cache-dir --only-binary=:all: -r /requir
 # Only install the runtime dependencies. Keep the apk inventory for scanning.
 RUN apk --root /runtime --initdb --no-cache --keys-dir /etc/apk/keys \
         --repositories-file /etc/apk/repositories add \
-        alpine-release alpine-baselayout-data ca-certificates-bundle coreutils-env python3 tzdata \
+        alpine-release alpine-baselayout-data ca-certificates-bundle python3 tzdata \
     && mkdir -p /runtime/tmp && chmod 1777 /runtime/tmp
+
+# CPython b234a2b rejects control characters in POP3 commands. The file
+# differs from Alpine 3.14.11 only by that two-line upstream fix.
+ADD --chmod=0644 --checksum=sha256:a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f https://raw.githubusercontent.com/python/cpython/v3.15.3/Lib/poplib.py /runtime/usr/lib/python3.14/poplib.py
+COPY marzneshin-cli.py /cli.py
+RUN sed -i '1c#!/opt/venv/bin/python' /cli.py
 
 FROM scratch AS run-backend
 COPY --from=dependencies /runtime/ /
@@ -18,5 +24,6 @@ COPY --from=dependencies /opt/venv /opt/venv
 ENV PYTHONUNBUFFERED=1 PATH="/opt/venv/bin:/usr/bin:/bin"
 WORKDIR /app
 COPY . /app
+COPY --from=dependencies --chmod=0755 /cli.py /app/marzneshin-cli.py
 
 CMD ["python", "-c", "import os, subprocess; subprocess.run(['alembic', 'upgrade', 'head'], check=True); os.execlp('python3', 'python3', 'main.py')"]
