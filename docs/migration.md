@@ -26,7 +26,7 @@ The dependency refresh after commit `771fc5b` does not change the database revis
 
 To roll back this refresh alone, stop the candidate and restart the prior build with its matching dependencies and dashboard on the same revision. Check admin login, user counts and node status. Do not mix Python packages or frontend assets from the two builds. Returning to an older schema (including v0.8.1 or the quota-only nightly) still requires the separate stop, drain and downgrade procedure below.
 
-The runtime image changes from Debian slim to Wolfi. The default panel startup still uses `sh`. Check any custom entrypoints, health checks or native extensions that depend on Bash, Debian tools or hard-coded Python paths before switching. Python runs from `/opt/venv`. Do not copy a previous virtual environment into the new container.
+The runtime image changes from Debian slim to Alpine 3.25 with musl. The default panel startup still uses `sh`. Check any custom entrypoints, health checks or native extensions that depend on Bash, Debian tools or hard-coded Python paths before switching. Python runs from `/opt/venv`. Install musllinux wheels for custom native extensions. Do not copy a previous virtual environment into the new container.
 
 ### Service permissions
 
