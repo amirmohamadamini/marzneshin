@@ -44,7 +44,8 @@ class MigrationDatabaseTest(unittest.TestCase):
             for table in TABLES:
                 query = f'SELECT * FROM "{table}"'
                 self.assertEqual(
-                    copy.execute(query).fetchall(), self.db.execute(query).fetchall()
+                    copy.execute(query).fetchall(),
+                    self.db.execute(query).fetchall(),
                 )
         with self.assertRaises(FileExistsError):
             backup(self.source, self.copy)

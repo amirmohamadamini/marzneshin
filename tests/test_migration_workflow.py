@@ -50,6 +50,7 @@ class Workflow(unittest.TestCase):
         self.docker = self.startPatch(
             patch.object(m, "docker", side_effect=docker)
         )
+        self.startPatch(patch.object(m.compose, "config", return_value={}))
         self.dc = self.startPatch(patch.object(m, "dc"))
         self.ready = self.startPatch(patch.object(m, "ready"))
         self.startPatch(
@@ -132,7 +133,7 @@ class Workflow(unittest.TestCase):
         self.assertFalse(self.current.exists())
 
     def test_missing_docker(self):
-        with patch("subprocess.check_output", side_effect=FileNotFoundError()):
+        with patch("subprocess.run", side_effect=FileNotFoundError()):
             with self.assertRaises((FileNotFoundError, RuntimeError)):
                 m.migrate()
 

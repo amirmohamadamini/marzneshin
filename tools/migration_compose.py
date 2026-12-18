@@ -9,7 +9,7 @@ LABEL = "com.docker.compose."
 TARGET = "/var/lib/marzneshin"
 
 
-def docker(*args, content=None):
+def docker(*args, content=None, timeout=60):
     try:
         return subprocess.run(
             ["docker", *args],
@@ -17,10 +17,10 @@ def docker(*args, content=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=True,
-            timeout=60,
+            timeout=timeout,
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        raise ValueError(
+        raise RuntimeError(
             "Check local Docker access, Compose v2 and the project files."
         ) from None
 
@@ -55,14 +55,16 @@ def discover():
         ):
             matches.append((file, project, cid))
     if not matches:
-        raise ValueError("No running single-file Marzneshin Compose project.")
+        raise RuntimeError(
+            "No running single-file Marzneshin Compose project."
+        )
     if len(matches) == 1:
         return matches[0]
     for index, (_, project, cid) in enumerate(matches, 1):
         print(f"{index}. {project} ({cid[:12]})")
     choice = input("Select the project number: ").strip()
     if choice not in map(str, range(1, len(matches) + 1)):
-        raise ValueError("Invalid project number.")
+        raise RuntimeError("Invalid project number.")
     return matches[int(choice) - 1]
 
 
@@ -85,6 +87,10 @@ def config(file, project, content=None):
 
 
 def inspect_panel(file, project, cid):
+    if docker(
+        "compose", "-p", project, "-f", file, "ps", "-q", "marzneshin"
+    ).decode().split() != [cid]:
+        raise RuntimeError("Expected one matching live panel.")
     service = config(file, project)["services"]["marzneshin"]
     panel = json.loads(docker("inspect", cid))[0]
     live = panel["Config"]
@@ -92,20 +98,23 @@ def inspect_panel(file, project, cid):
     env = service.get("environment", {})
     expected = dict(item.split("=", 1) for item in image.get("Env") or [])
     expected.update(env)
+    if live["Image"] != service.get("image"):
+        raise RuntimeError("The live image reference differs from Compose.")
+    if dict(item.split("=", 1) for item in live["Env"]) != expected:
+        raise RuntimeError("The live environment differs from Compose.")
     if (
         not panel["State"]["Running"]
-        or live["Image"] != service.get("image")
-        or dict(item.split("=", 1) for item in live["Env"]) != expected
         or service.get("network_mode") != "host"
         or panel["HostConfig"]["NetworkMode"] != "host"
         or any(
             service.get(k) for k in ("command", "entrypoint", "build", "user")
         )
         or any(
-            live.get(k) != image.get(k) for k in ("Cmd", "Entrypoint", "User")
+            (live.get(k) or None) != (image.get(k) or None)
+            for k in ("Cmd", "Entrypoint", "User")
         )
     ):
-        raise ValueError(
+        raise RuntimeError(
             "Panel settings differ from standard Compose. See the manual guide."
         )
     volumes = service.get("volumes", [])
@@ -123,13 +132,22 @@ def inspect_panel(file, project, cid):
         or env.get("SQLALCHEMY_DATABASE_URL")
         != f"sqlite:///{TARGET}/db.sqlite3"
     ):
-        raise ValueError(
+        raise RuntimeError(
             "Use the manual guide for custom mounts or databases."
         )
     data = Path(mounts[0]["Source"])
     db = data / "db.sqlite3"
     if data.resolve() != data or not db.is_file() or db.is_symlink():
-        raise ValueError("Check the SQLite bind mount and database file.")
+        raise RuntimeError("Check the SQLite bind mount and database file.")
+    for other in docker("ps", "-q", "--no-trunc").decode().split():
+        if other == cid:
+            continue
+        for mount in json.loads(docker("inspect", other))[0]["Mounts"]:
+            source = Path(mount.get("Source", ""))
+            if source.is_absolute() and (source == db or source in db.parents):
+                raise RuntimeError(
+                    "Another running container can access this database."
+                )
     return data, env, panel["Image"]
 
 
@@ -151,6 +169,6 @@ def candidate(file, project, image):
         result = source[: block.start()] + edited + source[block.end() :]
         if count == 1 and config(file, project, result) == before:
             return result
-    raise ValueError(
+    raise RuntimeError(
         "Cannot safely replace only the panel image. Use the manual guide."
     )

@@ -25,7 +25,7 @@ services:
 YAML
 docker compose up -d
 curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:18188/dashboard/ >/dev/null
-sudo env PYTHONPATH="$GITHUB_WORKSPACE" python3 -c 'import os; os.umask(0o077); from tools import migration as m; m.ROOT.mkdir(mode=0o700,parents=True); m.migrate()' <<<yes
+sudo python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes
 grep -Fq "$panel" compose.yml
 sudo bash /var/backups/marzneshin/current/rollback.sh
 test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q marzneshin)")" = "$(docker image inspect -f '{{.Id}}' switch-fixture:local)"
