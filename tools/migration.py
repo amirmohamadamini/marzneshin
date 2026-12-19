@@ -100,7 +100,7 @@ def stop(file, project, images, expected=None):
         and live["HostConfig"].get("PidMode") in ("", None, "private"),
         "Unexpected panel image or shared PID namespace. Inspect the deployment.",
     )
-    # Both release images wrap Python in sh, which can swallow Docker's
+    # Upstream wraps Python in sh, which can swallow Docker's
     # SIGTERM. Suppress automatic restart before signalling the app itself.
     docker("update", "--restart=no", cid)
     try:
@@ -204,6 +204,8 @@ def rollback():
         "Database container changed. Review recovery manually.",
     )
     stop(file, project, (state["old"], state["image"]))
+    if database.cid is None:
+        compose.check_shared(Path(state["data"]) / "db.sqlite3")
     if (folder / "upgrade-started").exists():
         database.check(None)
         try:
@@ -265,10 +267,10 @@ def migrate():
     size += sum(
         p.stat().st_size for p in file.parent.rglob("*") if p.is_file()
     )
-    size += database.size
+    db_size = database.size
+    size += db_size
     require(
-        shutil.disk_usage(storage or data).free
-        > 4 * database.size + 100_000_000,
+        shutil.disk_usage(storage or data).free > 4 * db_size + 100_000_000,
         "Free more space on the database volume.",
     )
     image_size = int(docker("image", "inspect", "-f", "{{.Size}}", old))
@@ -280,8 +282,11 @@ def migrate():
         print(
             "Rehearsing upgrade and downgrade on an isolated copy…", flush=True
         )
-        database.backup(Path(temp))
-        database.stage(Path(temp))
+        snapshot = database.backup(Path(temp))
+        require(
+            database.stage(Path(temp)) == snapshot,
+            "Staging record counts differ. Pause writers and retry.",
+        )
     candidate = compose.candidate(file, project, IMAGE)
     print(
         f"Project {project}, {file}, database {env['SQLALCHEMY_DATABASE_URL'].split('://')[0]}, storage {data}, port {int(env.get('UVICORN_PORT',8000))}"
@@ -333,6 +338,8 @@ def migrate():
     CURRENT.symlink_to(folder)
     try:
         stop(file, project, (old,), cid)
+        if database.cid is None:
+            compose.check_shared(data / "db.sqlite3")
         shutil.copytree(
             data,
             folder / "data",

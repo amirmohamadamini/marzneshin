@@ -52,6 +52,10 @@ if [[ $backend != sqlite ]]; then
     ports:
       - "127.0.0.1:$port:$port"
 YAML
+  if [[ $backend != postgres ]]; then
+    # Match the upstream nested server mount. Never copy a running data directory.
+    printf '    volumes:\n      - %s/data/mysql:/var/lib/mysql\n' "$dir" >> compose.yml
+  fi
   docker compose up -d db
   db_id=$(docker compose ps -q db)
   # Initialization servers may accept local sockets before TCP is ready.
@@ -77,7 +81,7 @@ import hashlib, os, sys
 from sqlalchemy import create_engine
 with create_engine(os.environ["SQLALCHEMY_DATABASE_URL"]).begin() as conn:
     query = conn.exec_driver_sql
-    revision = "57eba0a293f2" if sys.argv[1] in ("seed", "restored") else "61b7ca2de5f4"
+    revision = "57eba0a293f2" if sys.argv[1] in ("seed", "restored", "verify-old") else "61b7ca2de5f4"
     assert query("SELECT version_num FROM alembic_version").scalar_one() == revision
     if sys.argv[1] == "seed":
         query("INSERT INTO admins(username,hashed_password,is_sudo,created_at) VALUES ('fixture','test-only',TRUE,CURRENT_TIMESTAMP)")
@@ -92,6 +96,22 @@ with create_engine(os.environ["SQLALCHEMY_DATABASE_URL"]).begin() as conn:
 PYTHON
 }
 keys=$(fixture seed)
+if [[ $backend == sqlite ]]; then
+  # Fail only the candidate startup, after the real upgrade. The recovery
+  # code must downgrade and restart upstream before another switch.
+  cat > "$dir/docker" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == *" up -d --force-recreate "* ]] && grep -q 'amiramini/marzneshin@' compose.yml; then
+  touch ../injected
+  exit 1
+fi
+exec /usr/bin/docker "$@"
+STUB
+  chmod +x "$dir/docker"
+  if sudo env PATH="$dir:$PATH" python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes; then exit 1; fi
+  test -f ../injected
+  test "$(fixture verify-old)" = "$keys"
+fi
 sudo python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes
 grep -Fq "$panel" compose.yml
 test "$(fixture verify)" = "$keys"

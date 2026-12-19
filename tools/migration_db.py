@@ -6,6 +6,10 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
+DRAIN = """import asyncio
+from app.tasks.record_usages import drain_pending_usage
+raise SystemExit(bool(asyncio.run(drain_pending_usage())))
+"""
 UPSTREAM = "57eba0a293f2"
 TARGET = "61b7ca2de5f4"
 
@@ -102,6 +106,7 @@ class SQLite:
             self.docker(
                 "run",
                 "--rm",
+                "--log-driver=none",
                 "--pull",
                 "never",
                 "--network",
@@ -116,12 +121,7 @@ class SQLite:
 
         path = folder / "snapshot.sqlite3"
         if target == UPSTREAM:
-            run(
-                "python",
-                "-c",
-                "import asyncio; from app.tasks.record_usages import drain_pending_usage; "
-                "raise SystemExit(bool(asyncio.run(drain_pending_usage())))",
-            )
+            run("python", "-c", DRAIN)
         counts = check(path, None)
         run("alembic", "upgrade" if target == TARGET else "downgrade", target)
         if check(path, target) != counts:
@@ -132,27 +132,35 @@ class SQLite:
     def stage(self, folder):
         self._convert(folder, TARGET)
         self._convert(folder, UPSTREAM)
+        return check(folder / "snapshot.sqlite3")
 
     def _apply(self, source, target):
         # Alembic only touches a disposable copy. SQLite commits the entire
         # converted database in one backup transaction, preserving file mode.
+        identity = self.path.stat()
         with tempfile.TemporaryDirectory(
             dir=self.path.parent
-        ) as temp, closing(_open(self.path)) as monitor:
-
-            def generation():
-                return monitor.execute("PRAGMA data_version").fetchone()
-
-            version = generation()
+        ) as temp, closing(
+            sqlite3.connect(
+                self.path.as_uri() + "?mode=rw", uri=True, timeout=2
+            )
+        ) as live:
+            # Keep the exclusive lock after COMMIT so no writer can enter
+            # between snapshot creation and the final backup transaction.
+            live.execute("PRAGMA locking_mode=EXCLUSIVE")
+            live.execute("BEGIN EXCLUSIVE")
+            live.commit()
             folder = Path(temp)
             snapshot = folder / "snapshot.sqlite3"
-            backup(self.path, snapshot, source)
+            with closing(sqlite3.connect(snapshot)) as copy:
+                live.backup(copy)
+            check(snapshot, source)
             self._convert(folder, target)
-            if version != generation():
-                raise RuntimeError("SQLite changed. Stop other writers first.")
-            with closing(_open(snapshot)) as converted, closing(
-                sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
-            ) as live:
+            if self.path.is_symlink() or not os.path.samestat(
+                identity, self.path.stat()
+            ):
+                raise RuntimeError("SQLite file changed during conversion.")
+            with closing(_open(snapshot)) as converted:
                 converted.backup(live)
 
     def upgrade(self):

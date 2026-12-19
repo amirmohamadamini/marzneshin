@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit, unquote
 
 from migration_compose import docker
-from migration_db import TABLES
+from migration_db import TABLES, DRAIN
 
 URL = "SQLALCHEMY_DATABASE_URL"
 REVISIONS = ("57eba0a293f2", "bc728ddc061e", "27d1f6c2a8b3", "61b7ca2de5f4")
@@ -41,10 +41,6 @@ with engine.connect() as c:
         if any(str(value).lower() not in supported for value in query(sql).scalars()):
             raise ValueError()
     print(json.dumps([rev, counts]))
-"""
-DRAIN = """import asyncio
-from app.tasks.record_usages import drain_pending_usage
-raise SystemExit(bool(asyncio.run(drain_pending_usage())))
 """
 
 
@@ -118,22 +114,18 @@ class Server:
         self.storage = Path(volumes[0]["Source"])
         self.mount = volumes[0]["Destination"]
         settings = dict(x.split("=", 1) for x in container["Config"]["Env"])
-        self.init = {
-            k: v
-            for k, v in settings.items()
-            if k
-            in {
-                prefix + "_" + key
-                for key in (
-                    "DB",
-                    "DATABASE",
-                    "USER",
-                    "PASSWORD",
-                    "ROOT_PASSWORD",
-                    "ROOT_HOST",
-                )
-            }
+        keys = {
+            prefix + "_" + name
+            for name in (
+                "DB",
+                "DATABASE",
+                "USER",
+                "PASSWORD",
+                "ROOT_PASSWORD",
+                "ROOT_HOST",
+            )
         }
+        self.init = {k: v for k, v in settings.items() if k in keys}
         user = self.init.get(
             prefix + "_USER", "postgres" if self.pg else "root"
         )
@@ -208,6 +200,10 @@ class Server:
             [
                 "run",
                 "--rm",
+                "--log-driver=none",
+                # A detached conversion must block concurrent recovery.
+                "--name",
+                "marzneshin-schema-" + self.cid,
                 "--pull",
                 "never",
                 "--network",

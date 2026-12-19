@@ -52,6 +52,7 @@ class Workflow(unittest.TestCase):
         )
         self.startPatch(patch.object(m.compose, "config", return_value={}))
         self.startPatch(patch.object(m, "stop"))
+        self.startPatch(patch.object(m.compose, "check_shared"))
         self.dc = self.startPatch(patch.object(m, "dc"))
         self.ready = self.startPatch(patch.object(m, "ready"))
         self.startPatch(
@@ -83,6 +84,7 @@ class Workflow(unittest.TestCase):
         self.server.cid = self.server.storage = None
         self.server.size = 10
         self.server.check.return_value = {}
+        self.server.stage.return_value = {}
         self.backup = self.server.backup
         self.backup.return_value = {}
 

@@ -144,6 +144,11 @@ def inspect_panel(file, project, cid):
     db = data / "db.sqlite3"
     if not db.is_file() or db.is_symlink():
         raise RuntimeError("Check the SQLite bind mount and database file.")
+    check_shared(db, cid)
+    return data, env, panel["Image"]
+
+
+def check_shared(db, cid=None):
     for other in docker("ps", "-q", "--no-trunc").decode().split():
         if other == cid:
             continue
@@ -153,7 +158,6 @@ def inspect_panel(file, project, cid):
                 raise RuntimeError(
                     "Another running container can access this database."
                 )
-    return data, env, panel["Image"]
 
 
 def candidate(file, project, image):

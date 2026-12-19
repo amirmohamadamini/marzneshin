@@ -79,21 +79,24 @@ class MigrationDatabaseTest(unittest.TestCase):
             check(self.copy)
         self.assertFalse(self.copy.exists())
 
-    def test_writer_during_conversion_preserves_live_database(self):
+    def test_writer_during_conversion_is_locked_out(self):
+        self.db.close()
+
         def write(*args):
-            with closing(sqlite3.connect(self.source)) as db:
+            with closing(sqlite3.connect(self.source, timeout=0)) as db:
                 db.execute("UPDATE users SET used_traffic=2048")
                 db.commit()
 
         database = SQLite(self.source, "fixture", None)
         with patch.object(database, "_convert", side_effect=write):
-            with self.assertRaisesRegex(RuntimeError, "changed"):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
                 database.upgrade()
         check(self.source, UPSTREAM)
-        self.assertEqual(
-            self.db.execute("SELECT used_traffic FROM users").fetchone(),
-            (2048,),
-        )
+        with closing(sqlite3.connect(self.source)) as db:
+            self.assertEqual(
+                db.execute("SELECT used_traffic FROM users").fetchone(),
+                (1024,),
+            )
 
     @unittest.skipUnless(
         importlib.util.find_spec("alembic"),
