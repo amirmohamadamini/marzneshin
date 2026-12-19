@@ -93,6 +93,10 @@ Before merging, require the [documentation review check](../.github/workflows/do
 
 Configure the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to send pull request numbers and links. Set `TELEGRAM_THREAD_ID` only for a topic. Without the two required secrets, the notification step is skipped.
 
+## CLI verification
+
+Run `python -m pytest tests/test_cli*.py tests/test_management_cli.py tests/test_migration_workflow.py` against disposable data. Verify the packaged panel command in the non-root smoke check. The SQLite hosted migration fixture checks management file replacement and offline restoration. The host command tests stub Docker and network calls, including update and uninstall. Never exercise uninstall on a real host.
+
 ## Release builds
 
 For v0.8.2, verify that the panel and dashboard versions match and that Alembic has one head at `61b7ca2de5f4`. Test upgrades from v0.8.1 and the [drain and downgrade procedure](migration.md#database-revisions) using disposable data.

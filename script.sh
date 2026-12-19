@@ -263,7 +263,7 @@ download_marzneshin_script() {
     # the installed script with an empty or error page.
     local tmp url="https://raw.githubusercontent.com/$FETCH_REPO/master/script.sh"
     tmp=$(mktemp)
-    if ! fetch_repo_file "$url" -o "$tmp"; then
+    if ! fetch_repo_file "$url" -o "$tmp" || ! test -s "$tmp" || ! bash -n "$tmp"; then
         rm -f "$tmp"
         colorized_echo red "Failed to download $url"
         if [ -z "${GITHUB_TOKEN:-}" ]; then
@@ -271,17 +271,17 @@ download_marzneshin_script() {
         fi
         exit 1
     fi
-    install -m 755 "$tmp" /usr/local/bin/marzneshin
+    local staged
+    staged=$(mktemp /usr/local/bin/.marzneshin.XXXXXX)
+    install -m 755 "$tmp" "$staged"
+    mv -f "$staged" /usr/local/bin/marzneshin
     rm -f "$tmp"
 }
 
 install_marzneshin_script() {
     colorized_echo blue "Installing marzneshin script"
-    if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$0" ]; then
-        # No token to fetch the private script: install this copy.
-        if ! [ "$0" -ef /usr/local/bin/marzneshin ]; then
-            install -m 755 "$0" /usr/local/bin/marzneshin
-        fi
+    if [ -z "${GITHUB_TOKEN:-}" ] && [ -f "$0" ] && ! [ "$0" -ef /usr/local/bin/marzneshin ]; then
+        install -m 755 "$0" /usr/local/bin/marzneshin
     else
         if ! resolve_repo; then
             colorized_echo red "Set MARZNESHIN_REPO to the GitHub owner/repository."
@@ -397,27 +397,47 @@ follow_marzneshin_logs() {
 }
 
 marzneshin_cli() {
-    $COMPOSE -f $COMPOSE_FILE -p "$APP_NAME" exec -e CLI_PROG_NAME="marzneshin cli" marzneshin /app/marzneshin-cli.py "$@"
+    local tty=()
+    if [[ ! -t 0 || ! -t 1 ]]; then tty=(-T); fi
+    $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" exec "${tty[@]}" -e CLI_PROG_NAME="marzneshin cli" marzneshin /app/marzneshin-cli.py "$@"
 }
 
 
-update_marzneshin_script() {
-    if [ -z "${GITHUB_TOKEN:-}" ]; then
-        colorized_echo yellow "GITHUB_TOKEN is not set: skipping script self-update"
-        return
-    fi
-    if ! resolve_repo; then
-        colorized_echo yellow "Set MARZNESHIN_REPO to enable script self-update"
-        return
-    fi
-    colorized_echo blue "Updating marzneshin script"
+# Upstream migration pins the tested panel by digest. An explicit update
+# moves only that service to the publishing repository's stable channel.
+update_marzneshin() (
+    local current image tmp pulled running
+    current=$(panel_image "$COMPOSE_FILE")
+    case "$current" in
+        docker.io/amiramini/marzneshin@sha256:2ce40abc703961d5782ed6437148eaf05bc45561e753d5726236ba8f3f31c1ba)
+            image="ghcr.io/${FETCH_REPO,,}-panel:latest"
+            docker pull "$image"
+            pulled=$(docker image inspect -f '{{.Id}}' "$image")
+            running=$(docker image inspect -f '{{.Id}}' "$current")
+            if [[ "$pulled" == "$running" ]]; then
+                echo "Already running the latest stable image."
+                return
+            fi
+            tmp=$(mktemp "$CONFIG_DIR/.compose.XXXXXX")
+            trap 'rm -f -- "$tmp"' EXIT
+            sed "/^  marzneshin:/,/^  [^[:space:]]/s#^    image: .*#    image: $image#" "$COMPOSE_FILE" > "$tmp"
+            [[ $(panel_image "$tmp") == "$image" ]]
+            $COMPOSE -f "$tmp" -p "$APP_NAME" config --quiet
+            chmod --reference="$COMPOSE_FILE" "$tmp"
+            chown --reference="$COMPOSE_FILE" "$tmp"
+            mv "$tmp" "$COMPOSE_FILE"
+            ;;
+        "ghcr.io/${FETCH_REPO,,}-panel:latest"|"ghcr.io/${FETCH_REPO,,}-panel:nightly")
+            $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" pull marzneshin
+            ;;
+        *)
+            colorized_echo red "Unexpected or manually pinned panel image. Review Compose before updating."
+            exit 1
+            ;;
+    esac
+    $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" up -d --no-deps marzneshin
     download_marzneshin_script
-    colorized_echo green "marzneshin script updated successfully"
-}
-
-update_marzneshin() {
-    $COMPOSE -f $COMPOSE_FILE -p "$APP_NAME" pull
-}
+)
 
 is_marzneshin_installed() {
     if [ -d $CONFIG_DIR ]; then
@@ -428,7 +448,7 @@ is_marzneshin_installed() {
 }
 
 is_marzneshin_up() {
-    if [ -z "$($COMPOSE -f $COMPOSE_FILE ps -q -a)" ]; then
+    if [ -z "$($COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" ps -q marzneshin)" ]; then
         return 1
     else
         return 0
@@ -676,7 +696,7 @@ status_command() {
     echo -n "Status: "
     colorized_echo green "Up"
 
-    json=$($COMPOSE -f $COMPOSE_FILE ps -a --format=json)
+    json=$($COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" ps -a --format=json)
     # Print out the service names and statuses
     echo "$json" | jq -r 'if type == "array" then .[] else . end | "\(.Service) \(.State)"' |
     while read -r service state; do
@@ -764,13 +784,12 @@ update_command() {
 
     detect_compose
 
-    update_marzneshin_script
-    colorized_echo blue "Pulling latest version"
+    if ! resolve_repo; then
+        colorized_echo red "Cannot determine the publishing repository. Check $CONFIG_DIR/repository."
+        exit 1
+    fi
+    colorized_echo blue "Checking panel updates from $FETCH_REPO"
     update_marzneshin
-
-    colorized_echo blue "Restarting Marzneshin's services"
-    down_marzneshin
-    up_marzneshin
 
     colorized_echo blue "Marzneshin updated successfully"
 }

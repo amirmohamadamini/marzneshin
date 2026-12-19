@@ -30,6 +30,14 @@ Close public access, stop other writers, disable automatic updates and back up e
 
 Each switch creates a private directory under `/var/backups/marzneshin/` with the previous image, Compose project, panel data and either a native SQLite snapshot or a database dump. Database server files are excluded from the panel copy. Secure the backup off-host. Verify admin login, counters, nodes and existing subscription links before reopening traffic.
 
+## Management command and future updates
+
+For the standard project `marzneshin`, Compose file `/etc/opt/marzneshin/docker-compose.yml` and data directory `/var/lib/marzneshin`, the migration backs up the old command, installs this fork’s `/usr/local/bin/marzneshin` and saves the publishing repository in `/etc/opt/marzneshin/repository`. Unknown scripts and symlinks require manual review. Custom projects keep their existing management tools. Do not use an upstream updater on a fork deployment.
+
+Run `sudo marzneshin status` and `sudo marzneshin cli admin list` to check the switch. Migration uses the tested v0.8.2 digest. Once v0.8.3 is published, run `sudo marzneshin update` to get its CLI fixes. The command checks the fork’s GHCR image and refreshes the management script from the saved repository. It leaves the database and node services running. Newer stable versions use the fork's latest tag. Keep explicit nightly deployments on their own channel.
+
+Use the saved migration rollback **before further updates**. It restores the prior management files or removes the ones created by migration. Later updates may change the script, Compose or schema and require manual recovery. Always take a fresh backup before updating.
+
 ## Recovery
 
 If discovery fails, verify the project with `sudo docker compose ls`. Confirm that the running service matches its files and uses the expected persistent database. For a revision, protocol, key or integrity failure, investigate the source before retrying. Never bypass checks by stamping a revision or deleting rows.

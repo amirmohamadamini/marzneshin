@@ -1,4 +1,3 @@
-import pydoc
 from datetime import datetime
 from typing import Any, Dict, Iterable, Optional, TypeVar, Union
 
@@ -38,13 +37,9 @@ def error(text: str, auto_exit: bool = True):
         raise typer.Exit(-1)
 
 
-def paginate(text: str):
-    pydoc.pager(text)
-
-
 def get_user(db, username: str) -> User:
     user: Union[User, None] = crud.get_user(db=db, username=username)
-    if not user:
+    if not user or user.removed:
         error(f'User "{username}" not found!')
 
     return user

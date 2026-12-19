@@ -15,6 +15,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import migration_cli as cli
 import migration_compose as compose
 import migration_db as db
 
@@ -203,6 +204,7 @@ def rollback():
         database.cid == state["db_cid"],
         "Database container changed. Review recovery manually.",
     )
+    cli.apply(folder, restore=True, verify_only=True)
     stop(file, project, (state["old"], state["image"]))
     if database.cid is None:
         compose.check_shared(Path(state["data"]) / "db.sqlite3")
@@ -222,6 +224,7 @@ def rollback():
     database.check(db.UPSTREAM)
     replace(file, (folder / "previous").read_bytes())
     start(file, project, state["env"], state["old"])
+    cli.apply(folder, restore=True)
     CURRENT.unlink()
     print("Previous panel restored. Backup retained at", folder)
 
@@ -243,6 +246,7 @@ def migrate():
             "Use separate data, configuration and backup directories.",
         )
     signature = fingerprint(file.parent)
+    management = cli.plan(file, project, data)
     ready(file, project, env, old)
     print("Checking published v0.8.2 and the database…", flush=True)
     docker("pull", IMAGE)
@@ -334,6 +338,7 @@ def migrate():
         database_for(file, project, env, data).cid == database.cid,
         "Database changed.",
     )
+    cli.save(management, folder)
     print("Backup:", folder, flush=True)
     CURRENT.symlink_to(folder)
     try:
@@ -363,6 +368,7 @@ def migrate():
         replace(file, candidate)
         start(file, project, env, image)
         database.check(db.TARGET)
+        cli.apply(folder)
     except BaseException:
         rollback()
         raise

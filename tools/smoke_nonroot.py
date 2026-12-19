@@ -9,7 +9,6 @@ import subprocess
 import tempfile
 import uuid
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = """
 import os, sqlite3, tempfile, urllib.request
@@ -129,6 +128,16 @@ def main():
                 "--wait-timeout",
                 "45",
             )
+            if args.packaged:
+                for group in ("admin", "user"):
+                    compose(
+                        "exec",
+                        "-T",
+                        "marzneshin",
+                        "/app/marzneshin-cli.py",
+                        group,
+                        "list",
+                    )
         except subprocess.CalledProcessError:
             compose("logs", "--tail", "30")
             raise

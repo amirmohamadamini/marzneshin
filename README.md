@@ -32,6 +32,10 @@ sudo bash /var/backups/marzneshin/current/rollback.sh
 
 Rollback drains saved traffic and retains compatible writes. It removes quota and cleanup settings and cannot undo deletions. For suspected corruption, follow the [recovery guide](docs/migration.md#recovery).
 
+## Commands
+
+Use `sudo marzneshin status` or `sudo marzneshin cli --help`. Standard migrations install the fork’s management command. Read the [update and rollback guidance](docs/migration.md#management-command-and-future-updates) before running `sudo marzneshin update`.
+
 ## Docs
 
 [Release notes](CHANGELOG.md) · [Development](docs/development.md) · [Upstream documentation](https://docs.marzneshin.org) · [AGPL-3.0](LICENSE)
