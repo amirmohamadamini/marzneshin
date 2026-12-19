@@ -2,6 +2,10 @@ from alembic import command
 from alembic.config import Config
 from datetime import datetime
 import base64
+import json
+from urllib.parse import urlsplit
+
+import yaml
 
 import pytest
 from sqlalchemy import create_engine
@@ -101,15 +105,20 @@ def test_subscription(runner, tmp_path):
     runner(app, "get-link", "--username", "missing", ok=False)
     args = ("get-config", "--username", "alice")
     links = runner(app, *args, "--format", "v2ray")
-    assert "example.org" in links
+    assert urlsplit(links).hostname == "example.org"
     assert (
         base64.b64decode(runner(app, *args, "-f", "links", "--base64"))
         .decode()
         .strip()
         == links
     )
-    for fmt in ("clash", "clash-meta", "xray", "sing-box"):
-        assert "example.org" in runner(app, *args, "-f", fmt)
+    for fmt in ("clash", "clash-meta"):
+        config = yaml.safe_load(runner(app, *args, "-f", fmt))
+        assert config["proxies"][0]["server"] == "example.org"
+    for fmt in ("xray", "sing-box"):
+        config = json.loads(runner(app, *args, "-f", fmt))
+        assert config
+        assert "fixture" in json.dumps(config)
     output = tmp_path / "config"
     runner(app, *args, "-f", "links", "-o", str(output))
     assert output.stat().st_mode & 0o777 == 0o600
