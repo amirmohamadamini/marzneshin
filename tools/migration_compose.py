@@ -132,16 +132,23 @@ def inspect_panel(file, project, cid):
         or volumes[0]["source"] != mounts[0]["Source"]
         or not mounts[0]["RW"]
         or volumes[0].get("read_only")
-        or env.get("SQLALCHEMY_DATABASE_URL")
-        != f"sqlite:///{TARGET}/db.sqlite3"
     ):
         raise RuntimeError(
             "Use the manual guide for custom mounts or databases."
         )
     data = Path(mounts[0]["Source"])
+    if data.resolve() != data or not data.is_dir():
+        raise RuntimeError("Expected a local panel data directory.")
+    if env.get("SQLALCHEMY_DATABASE_URL") != f"sqlite:///{TARGET}/db.sqlite3":
+        return data, env, panel["Image"]
     db = data / "db.sqlite3"
-    if data.resolve() != data or not db.is_file() or db.is_symlink():
+    if not db.is_file() or db.is_symlink():
         raise RuntimeError("Check the SQLite bind mount and database file.")
+    check_shared(db, cid)
+    return data, env, panel["Image"]
+
+
+def check_shared(db, cid=None):
     for other in docker("ps", "-q", "--no-trunc").decode().split():
         if other == cid:
             continue
@@ -151,7 +158,6 @@ def inspect_panel(file, project, cid):
                 raise RuntimeError(
                     "Another running container can access this database."
                 )
-    return data, env, panel["Image"]
 
 
 def candidate(file, project, image):

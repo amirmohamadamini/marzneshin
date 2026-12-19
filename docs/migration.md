@@ -4,20 +4,31 @@ For an existing [Marzneshin](https://github.com/marzneshin/marzneshin) installat
 
 These steps use Linux, Bash and Docker Compose v2 with the upstream installer's default project. For a custom deployment, use your original project name, Compose files, environment and mounts throughout. If you run from source, follow the compatibility and backup checks below and rehearse the switch on an isolated copy before changing production.
 
-## Automated switch to stable v0.8.1
+## Direct upgrade to v0.8.2
 
 ```bash
-bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
+bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' 'https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master')
 ```
 
-Run on the trusted Linux Docker host with Bash, curl, GNU tar, Python 3 with SQLite, Docker Compose v2 and root or sudo access. The command downloads code from this repository's current master branch. Review [the launcher](../migrate.sh) before granting root access. The target is [v0.8.1](../CHANGELOG.md#v081), which shares the upstream schema. The [v0.8.2 schema upgrade](#v082-upgrade) is a separate step.
+Use a trusted Linux host with Bash, curl, GNU tar, Python 3 with SQLite, sudo or root and Docker Compose v2 on the default local socket. Review the [launcher](../migrate.sh) before granting root access. It downloads the current master branch and pins the [v0.8.2 panel](../CHANGELOG.md#v082) by digest.
 
-- Use the default local Docker socket and the upstream SQLite layout with a running `marzneshin` service, one Compose file and its adjacent `.env`, host networking with a panel reachable on IPv4 loopback, a persistent panel bind mount and `sqlite:////var/lib/marzneshin/db.sqlite3`. For external databases, multiple files, custom mounts or startup commands, use the [manual checks](#check-compatibility-first).
-- Reserve space for backups. Pause automatic updates and other writers. Close public panel access during the switch. Secure an off-host copy of external proxy settings, certificates, integrations and node configuration. Keep secrets out of support tickets.
-- Select the project if prompted. Check the detected settings before confirming. The panel stops briefly for a consistent SQLite backup and switch. Keep the previous image and protected backup directory available locally. Avoid image pruning. The tool disables automatic restart on the outgoing container while stopping Python. After interruption, use recovery before rebooting.
-- Before reopening access, [verify login, subscriptions and traffic](#5-verify-before-reopening-access). Check reverse proxy and TLS behavior from an actual client.
+### Supported deployments
 
-The helper rehearses Alembic on a network-isolated SQLite snapshot and checks integrity, foreign keys and row counts. It saves the previous image as `image.tar`, the project under `config/`, stopped panel storage under `data/` and a native `snapshot.sqlite3` in a unique directory under `/var/backups/marzneshin/`. An interrupted backup may be incomplete. Never share the directory or its state file. Both may contain credentials.
+The running upstream panel must use revision `57eba0a293f2`, a single Compose file with adjacent `.env`, host networking, IPv4 loopback access and one writable panel data bind at `/var/lib/marzneshin`. The tool reads the live service settings privately.
+
+| Database | Expected configuration |
+| --- | --- |
+| SQLite | `sqlite:////var/lib/marzneshin/db.sqlite3` on persistent storage |
+| MySQL or MariaDB | `mysql+pymysql` or `mariadb+pymysql` with transactional InnoDB tables |
+| PostgreSQL | `postgresql+psycopg` |
+
+Server databases must run in the same Compose project with a persistent data mount, a port published on 127.0.0.1 and matching database credentials in the service environment. Use the standard database images and a simple URL without query parameters. For managed databases, remote servers, custom networking or mounts, use the [manual procedure](#check-compatibility-first).
+
+### Before confirming
+
+Close public access, stop other writers, disable automatic updates and back up external certificates, proxies and integrations. Keep free space for multiple database copies, panel storage and the original image. The script selects a single project or asks which one to migrate. It rehearses upgrade and downgrade on an isolated copy. Only the panel is stopped for the final backup and switch. Keep the database service running.
+
+Each switch creates a private directory under `/var/backups/marzneshin/` with the previous image, Compose project, panel data and either a native SQLite snapshot or a database dump. Database server files are excluded from the panel copy. Secure the backup off-host. Verify admin login, counters, nodes and existing subscription links before reopening traffic.
 
 ## Recovery
 
@@ -29,7 +40,7 @@ After a failed switch the tool attempts to restart the old panel. If the switch 
 sudo bash /var/backups/marzneshin/current/rollback.sh
 ```
 
-This returns to the previous panel using the **live database**. Committed changes since the switch remain, including deletions. Rollback cannot recover uncommitted traffic. Do not use this command after another schema upgrade or if the database may be damaged.
+Rollback stops the panel and saves another native backup before downgrading the current database. It drains pending traffic with v0.8.2 and retains compatible writes. Downgrade drops quota settings, quota counters and cleanup metadata and may reactivate eligible quota-paused users. It cannot undo deletions or recover uncommitted traffic. Do not run after another upgrade or on a damaged database. If recovery detects partial schema changes, keep the panel offline and reconcile the backups manually.
 
 The `current` link identifies an active switch and prevents another migration. Successful rollback removes the link and retains the uniquely named backup. If the previous image was pruned, run `sudo docker load -i /var/backups/marzneshin/current/image.tar` before retrying. If Compose or `.env` has changed, compare it privately with the backup and reconcile changes before running the helper again.
 
@@ -43,7 +54,7 @@ If a reported user no longer exists, the panel preserves the raw node total and 
 
 For v0.8.1, take the backups below and retain the old image. Use the v0.8.2 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
 
-The upstream migration examples later in this guide target v0.8.1. Complete and verify that step before upgrading to v0.8.2. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.8.2.
+The upstream migration examples later in this guide target v0.8.1. They remain an alternative for manual deployments. The automated command above goes directly to v0.8.2. The v0.8.1 image-only rollback procedure applies only before the schema upgrade. See [database revisions](#database-revisions) before reverting v0.8.2.
 
 ### Development builds after v0.8.1
 

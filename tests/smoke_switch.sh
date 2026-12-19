@@ -8,6 +8,28 @@ dir=$(mktemp -d)
 mkdir "$dir/data" "$dir/panel"
 cd "$dir/panel"
 echo UVICORN_PORT=18188 > .env
+backend=${1:-sqlite}
+password=$(openssl rand -hex 18)
+case "$backend" in
+  sqlite) url=sqlite:////var/lib/marzneshin/db.sqlite3 ;;
+  mysql|mariadb)
+    image=mysql:8.4
+    if [[ $backend == mariadb ]]; then image=mariadb:11; fi
+    url="$backend+pymysql://root:${password}@127.0.0.1/marzneshin"
+    port=3306
+    settings="${backend^^}_ROOT_PASSWORD: $password
+      ${backend^^}_DATABASE: marzneshin"
+    ;;
+  postgres)
+    image=postgres:16
+    url="postgresql+psycopg://postgres:${password}@127.0.0.1/marzneshin"
+    port=5432
+    settings="POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: $password
+      POSTGRES_DB: marzneshin"
+    ;;
+  *) exit 2 ;;
+esac
 cat > compose.yml <<YAML
 services:
   marzneshin:
@@ -16,28 +38,80 @@ services:
     env_file: .env
     network_mode: host
     environment:
-      SQLALCHEMY_DATABASE_URL: sqlite:////var/lib/marzneshin/db.sqlite3
+      SQLALCHEMY_DATABASE_URL: "$url"
     volumes:
       - $dir/data:/var/lib/marzneshin
 YAML
-docker compose up -d
+if [[ $backend != sqlite ]]; then
+  cat >> compose.yml <<YAML
+    depends_on: [db]
+  db:
+    image: $image
+    environment:
+      $settings
+    ports:
+      - "127.0.0.1:$port:$port"
+YAML
+  if [[ $backend != postgres ]]; then
+    # Match the upstream nested server mount. Never copy a running data directory.
+    printf '    volumes:\n      - %s/data/mysql:/var/lib/mysql\n' "$dir" >> compose.yml
+  fi
+  docker compose up -d db
+  db_id=$(docker compose ps -q db)
+  # Initialization servers may accept local sockets before TCP is ready.
+  probe=(docker compose exec -T db)
+  case "$backend" in
+    postgres) probe+=(pg_isready -h 127.0.0.1 -U postgres -d marzneshin) ;;
+    mysql) probe+=(mysqladmin -h 127.0.0.1 ping) ;;
+    mariadb) probe+=(healthcheck.sh --connect --innodb_initialized) ;;
+  esac
+  for _ in {1..60}; do
+    if "${probe[@]}" >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  "${probe[@]}" >/dev/null
+fi
+docker compose up -d marzneshin
 curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:18188/dashboard/ >/dev/null
 # Add disposable records before and after the switch, and compare the
 # credentials without exposing their values to Actions logs.
 fixture() {
   docker compose exec -T marzneshin python3 - "$1" <<'PYTHON'
-import hashlib, sqlite3, sys
-with sqlite3.connect("file:/var/lib/marzneshin/db.sqlite3?mode=rw", uri=True) as db:
+import hashlib, os, sys
+from sqlalchemy import create_engine
+with create_engine(os.environ["SQLALCHEMY_DATABASE_URL"]).begin() as conn:
+    query = conn.exec_driver_sql
+    revision = "57eba0a293f2" if sys.argv[1] in ("seed", "restored", "verify-old") else "61b7ca2de5f4"
+    assert query("SELECT version_num FROM alembic_version").scalar_one() == revision
     if sys.argv[1] == "seed":
-        db.execute("INSERT INTO admins(username,hashed_password,is_sudo,created_at) VALUES ('fixture','test-only',1,CURRENT_TIMESTAMP)")
+        query("INSERT INTO admins(username,hashed_password,is_sudo,created_at) VALUES ('fixture','test-only',TRUE,CURRENT_TIMESTAMP)")
     if sys.argv[1] == "change":
-        db.execute("UPDATE admins SET hashed_password='changed' WHERE username='fixture'")
+        query("UPDATE admins SET hashed_password='changed' WHERE username='fixture'")
     expected = "changed" if sys.argv[1] in ("change","restored") else "test-only"
-    assert db.execute("SELECT hashed_password FROM admins WHERE username='fixture'").fetchone() == (expected,)
-    print(hashlib.sha256(repr(db.execute("SELECT secret_key,key,certificate FROM jwt,tls").fetchall()).encode()).hexdigest())
+    assert query("SELECT hashed_password FROM admins WHERE username='fixture'").fetchone() == (expected,)
+    jwt = query("SELECT secret_key FROM jwt").scalar_one()
+    tls = tuple(query("SELECT * FROM tls").one())
+    assert jwt and all(tls)
+    print(hashlib.sha256(repr((jwt, tls)).encode()).hexdigest())
 PYTHON
 }
 keys=$(fixture seed)
+if [[ $backend == sqlite ]]; then
+  # Fail only the candidate startup, after the real upgrade. The recovery
+  # code must downgrade and restart upstream before another switch.
+  cat > "$dir/docker" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == *" up -d --force-recreate "* ]] && grep -q 'amiramini/marzneshin@' compose.yml; then
+  touch ../injected
+  exit 1
+fi
+exec /usr/bin/docker "$@"
+STUB
+  chmod +x "$dir/docker"
+  if sudo env PATH="$dir:$PATH" python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes; then exit 1; fi
+  test -f ../injected
+  test "$(fixture verify-old)" = "$keys"
+fi
 sudo python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes
 grep -Fq "$panel" compose.yml
 test "$(fixture verify)" = "$keys"
@@ -45,3 +119,6 @@ test "$(fixture change)" = "$keys"
 sudo bash /var/backups/marzneshin/current/rollback.sh
 test "$(fixture restored)" = "$keys"
 test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q marzneshin)")" = "$(docker image inspect -f '{{.Id}}' "$legacy")"
+if [[ $backend != sqlite ]]; then
+  test "$(docker compose ps -q db)" = "$db_id"
+fi

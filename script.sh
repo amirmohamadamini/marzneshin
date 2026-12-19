@@ -442,8 +442,17 @@ install_command() {
         exit 1
     fi
 
-    # Check if marzneshin is already installed
-    if is_marzneshin_installed; then
+    local fresh=false path containers
+    if [[ ${1:-} == --fresh ]]; then
+        fresh=true
+        shift
+        for path in "$CONFIG_DIR" "$DATA_DIR" "$NODE_DATA_DIR" /usr/local/bin/marzneshin; do
+            if [[ -e "$path" || -L "$path" ]]; then
+                colorized_echo red "Existing installation files found. See the migration guide."
+                exit 1
+            fi
+        done
+    elif is_marzneshin_installed; then
         colorized_echo red "Marzneshin is already installed at $CONFIG_DIR"
         read -rp "Do you want to override the previous installation? (y/n) "
         if [[ ! $REPLY =~ ^[Yy]$ ]]; then
@@ -463,6 +472,13 @@ install_command() {
     fi
     ensure_docker_running
     install_compose
+    if $fresh; then
+        containers=$(docker ps -aq --filter "label=com.docker.compose.project=$APP_NAME")
+        if [[ -n "$containers" ]]; then
+            colorized_echo red "Existing Compose project found. See the migration guide."
+            exit 1
+        fi
+    fi
 	
     database="sqlite"
 	nightly=false
@@ -493,7 +509,11 @@ install_command() {
     install_marzneshin $database $nightly
     install_marznode_xray_config
     up_marzneshin
-    follow_marzneshin_logs
+    if $fresh; then
+        echo "Once the panel starts, run sudo marzneshin cli admin create --sudo"
+    else
+        follow_marzneshin_logs
+    fi
 }
 
 uninstall_command() {
