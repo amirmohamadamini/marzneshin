@@ -9,16 +9,18 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-# CPython fixes verified against v3.15.3 poplib and v3.14.11 http.client.
+# CPython 3.14 commit 03cc8bb includes both HTTP parsing fixes.
+HTTP_CLIENT = (
+    "http/client.py",
+    "3b84db73b3554288c19dde9d73df2fb92803e68af6b4357e99c70ed4097aa44a",
+)
 BACKPORTS = {
     ("CVE-2025-15367", "medium"): (
         "poplib.py",
         "a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f",
     ),
-    ("CVE-2026-103995", "low"): (
-        "http/client.py",
-        "922e97c46c5aa11c8e740b04fa6067a70387e990515f2eede82f9ba4463b8efd",
-    ),
+    ("CVE-2026-103995", "low"): HTTP_CLIENT,
+    ("CVE-2026-147483", "medium"): HTTP_CLIENT,
 }
 
 

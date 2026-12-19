@@ -4,7 +4,7 @@ import uvicorn
 
 from app.config import env
 
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG if env.DEBUG else logging.INFO)

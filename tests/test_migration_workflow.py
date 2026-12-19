@@ -218,10 +218,66 @@ class Workflow(unittest.TestCase):
             self.input.return_value = "2"
             self.assertEqual(m.compose.discover()[-1], "b")
 
+    def management_fixture(self):
+        cli = self.root / "marzneshin"
+        self.startPatch(patch.object(m.cli, "CLI", cli))
+        self.startPatch(patch.object(m.cli, "DATA", self.data))
+        self.startPatch(patch.object(m.cli, "CONFIG", self.file))
+        archive = self.root / "example-marzneshin-1234567"
+        archive.mkdir()
+        (archive / "script.sh").write_bytes(b"fork")
+        self.startPatch(
+            patch.object(
+                m.cli, "__file__", str(archive / "tools/migration_cli.py")
+            )
+        )
+        return cli, self.file.parent / "repository"
+
+    def test_management_handoff(self):
+        cli, marker = self.management_fixture()
+        self.assertIsNone(m.cli.plan(self.file, "other", self.data))
+        for prior in (None, b"upstream"):
+            if prior:
+                cli.write_bytes(prior)
+                cli.chmod(0o750)
+                marker.write_bytes(b"marzneshin/marzneshin")
+            with patch.object(
+                m.cli, "KNOWN", {m.hashlib.sha256(b"upstream").hexdigest()}
+            ):
+                plan = m.cli.plan(self.file, "marzneshin", self.data)
+            folder = self.root / str(bool(prior))
+            folder.mkdir()
+            m.cli.save(plan, folder)
+            m.cli.apply(folder)
+            self.assertEqual(cli.read_bytes(), b"fork")
+            self.assertEqual(marker.read_bytes(), b"example/marzneshin\n")
+            m.cli.apply(folder, restore=True)
+            self.assertEqual(m.cli.read(cli), prior)
+            if prior:
+                self.assertEqual(cli.stat().st_mode & 0o777, 0o750)
+                self.assertEqual(marker.read_bytes(), b"marzneshin/marzneshin")
+            else:
+                self.assertFalse(marker.exists())
+
+    def test_refuse_custom_management_files(self):
+        cli, marker = self.management_fixture()
+        cli.write_bytes(b"custom")
+        with self.assertRaises(RuntimeError):
+            m.cli.plan(self.file, "marzneshin", self.data)
+        cli.unlink()
+        plan = m.cli.plan(self.file, "marzneshin", self.data)
+        m.cli.save(plan, self.root)
+        m.cli.apply(self.root)
+        cli.write_bytes(b"changed")
+        with self.assertRaises(RuntimeError):
+            m.cli.apply(self.root, restore=True)
+        self.assertEqual(cli.read_bytes(), b"changed")
+
     def test_launcher(self):
         # A fake download and sudo keep this test unprivileged and offline.
         tools = self.root / "source/tools"
         tools.mkdir(parents=True)
+        (tools.parent / "script.sh").write_text("management")
         (tools / "migration.py").write_text(
             "assert input() == 'confirm'\nprint('interactive-ok')"
         )

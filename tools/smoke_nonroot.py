@@ -9,10 +9,18 @@ import subprocess
 import tempfile
 import uuid
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = """
-import os, sqlite3, tempfile, urllib.request
+import http.client, io, os, sqlite3, tempfile, urllib.request
+from unittest.mock import Mock
+sock = Mock()
+sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\\r\\nContent-Length: 1\\r\\nContent-Length: 2\\r\\n\\r\\n")
+try:
+    http.client.HTTPResponse(sock).begin()
+except http.client.HTTPException as exc:
+    assert "conflicting Content-Length" in str(exc)
+else:
+    raise AssertionError("Conflicting response lengths accepted")
 assert os.getuid() == os.getgid() == 10001
 assert os.statvfs('/app').f_flag & os.ST_RDONLY
 assert os.statvfs('/').f_flag & os.ST_RDONLY
@@ -129,6 +137,16 @@ def main():
                 "--wait-timeout",
                 "45",
             )
+            if args.packaged:
+                for group in ("admin", "user"):
+                    compose(
+                        "exec",
+                        "-T",
+                        "marzneshin",
+                        "/app/marzneshin-cli.py",
+                        group,
+                        "list",
+                    )
         except subprocess.CalledProcessError:
             compose("logs", "--tail", "30")
             raise

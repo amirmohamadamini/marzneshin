@@ -1,21 +1,24 @@
-import typer
+import os
 from enum import StrEnum
 from typing import Optional
-from rich.console import Console
+
+import typer
 
 from app.db import GetDB
-from app.models.user import UserResponse
 from app.utils.share import generate_subscription
 
 from . import utils
 
 app = typer.Typer(no_args_is_help=True)
-console = Console()
 
 
 class ConfigFormat(StrEnum):
     v2ray = "v2ray"
     clash = "clash"
+    links = "links"
+    clash_meta = "clash-meta"
+    xray = "xray"
+    sing_box = "sing-box"
 
 
 @app.command(name="get-link")
@@ -25,13 +28,10 @@ def get_link(
     """
     Prints the given user's subscription link.
 
-    NOTE: This command needs `XRAY_SUBSCRIPTION_URL_PREFIX` environment variable to be set
-      in order to work correctly.
+    Set SUBSCRIPTION_URL_PREFIX or the owner prefix for an absolute link.
     """
     with GetDB() as db:
-        user: UserResponse = UserResponse.from_orm(
-            utils.get_user(db, username)
-        )
+        user = utils.get_user(db, username)
         print(user.subscription_url)
 
 
@@ -54,33 +54,35 @@ def get_config(
     ),
 ):
     """
-    Generates a subscription config.
-
-    Generates a subscription config for the given user in the given format.
-
-    The output will be written in the output file when the `output-file` is present,
-      otherwise will be shown in the terminal.
+    Print the generated configuration or use --output to create a private file.
     """
     with GetDB() as db:
-        user: UserResponse = UserResponse.from_orm(
-            utils.get_user(db, username)
-        )
+        user = utils.get_user(db, username)
         conf: str = generate_subscription(
-            user=user, config_format=config_format.name, as_base64=as_base64
+            user=user,
+            config_format=(
+                "links"
+                if config_format == ConfigFormat.v2ray
+                else config_format.value
+            ),
+            as_base64=as_base64,
         )
 
         if output_file:
-            with open(output_file, "w") as out_file:
-                out_file.write(conf)
+            try:
+                with open(
+                    output_file,
+                    "x",
+                    encoding="utf-8",
+                    opener=lambda path, flags: os.open(path, flags, 0o600),
+                ) as out_file:
+                    out_file.write(conf)
+            except OSError as exc:
+                utils.error(f"Cannot write {output_file}: {exc.strerror}")
 
             utils.success(
                 f'{username}\'s configuration in "{config_format.value}" format'
-                f' successfully save to "{output_file}".'
+                f' successfully saved to "{output_file}".'
             )
         else:
-            utils.success(
-                "No output file specified."
-                f' using pager for {username}\'s config in "{config_format}" format.',
-                auto_exit=False,
-            )
-            utils.paginate(conf)
+            typer.echo(conf)

@@ -5,10 +5,23 @@ set -euo pipefail
 panel=$(python3 -c 'from tools.migration import IMAGE; print(IMAGE)')
 legacy=dawsh/marzneshin@sha256:eab940f41d926bcd02f0b639d75a479e8a5acedcc1fc260d071d0c01d9abd9aa
 dir=$(mktemp -d)
-mkdir "$dir/data" "$dir/panel"
-cd "$dir/panel"
-echo UVICORN_PORT=18188 > .env
 backend=${1:-sqlite}
+data="$dir/data"
+config="$dir/panel"
+if [[ $backend == sqlite ]]; then
+  config=/etc/opt/marzneshin
+  data=/var/lib/marzneshin
+  [[ ! -e $config && ! -e $data && ! -e /usr/local/bin/marzneshin ]]
+  sudo mkdir -p "$config" "$data"
+  sudo chown "$USER" "$config" "$data"
+  curl -fsSL https://raw.githubusercontent.com/marzneshin/marzneshin/v0.7.4/script.sh -o "$dir/original"
+  echo "76ee1771184397120eacb437212226359a78a78cc6105061dbf3792fcfeb8199  $dir/original" | sha256sum -c
+  sudo install "$dir/original" /usr/local/bin/marzneshin
+else
+  mkdir "$config" "$data"
+fi
+cd "$config"
+echo UVICORN_PORT=18188 > .env
 password=$(openssl rand -hex 18)
 case "$backend" in
   sqlite) url=sqlite:////var/lib/marzneshin/db.sqlite3 ;;
@@ -30,7 +43,7 @@ case "$backend" in
     ;;
   *) exit 2 ;;
 esac
-cat > compose.yml <<YAML
+cat > docker-compose.yml <<YAML
 services:
   marzneshin:
     image: $legacy
@@ -40,10 +53,10 @@ services:
     environment:
       SQLALCHEMY_DATABASE_URL: "$url"
     volumes:
-      - $dir/data:/var/lib/marzneshin
+      - $data:/var/lib/marzneshin
 YAML
 if [[ $backend != sqlite ]]; then
-  cat >> compose.yml <<YAML
+  cat >> docker-compose.yml <<YAML
     depends_on: [db]
   db:
     image: $image
@@ -54,7 +67,7 @@ if [[ $backend != sqlite ]]; then
 YAML
   if [[ $backend != postgres ]]; then
     # Match the upstream nested server mount. Never copy a running data directory.
-    printf '    volumes:\n      - %s/data/mysql:/var/lib/mysql\n' "$dir" >> compose.yml
+    printf '    volumes:\n      - %s/data/mysql:/var/lib/mysql\n' "$dir" >> docker-compose.yml
   fi
   docker compose up -d db
   db_id=$(docker compose ps -q db)
@@ -101,24 +114,35 @@ if [[ $backend == sqlite ]]; then
   # code must downgrade and restart upstream before another switch.
   cat > "$dir/docker" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$*" == *" up -d --force-recreate "* ]] && grep -q 'amiramini/marzneshin@' compose.yml; then
-  touch ../injected
+if [[ "$*" == *" up -d --force-recreate "* ]] && grep -q 'amiramini/marzneshin@' docker-compose.yml; then
+  touch ./injected
   exit 1
 fi
 exec /usr/bin/docker "$@"
 STUB
   chmod +x "$dir/docker"
   if sudo env PATH="$dir:$PATH" python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes; then exit 1; fi
-  test -f ../injected
+  test -f ./injected
+  rm ./injected
   test "$(fixture verify-old)" = "$keys"
 fi
 sudo python3 -I "$GITHUB_WORKSPACE/tools/migration.py" <<<yes
-grep -Fq "$panel" compose.yml
+grep -Fq "$panel" docker-compose.yml
 test "$(fixture verify)" = "$keys"
 test "$(fixture change)" = "$keys"
+if [[ $backend == sqlite ]]; then
+  sudo cmp "$GITHUB_WORKSPACE/script.sh" /usr/local/bin/marzneshin
+  test "$(sudo cat repository)" = "$GITHUB_REPOSITORY"
+  sudo marzneshin status
+  sudo marzneshin cli admin list | grep fixture
+fi
 sudo bash /var/backups/marzneshin/current/rollback.sh
 test "$(fixture restored)" = "$keys"
 test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q marzneshin)")" = "$(docker image inspect -f '{{.Id}}' "$legacy")"
 if [[ $backend != sqlite ]]; then
   test "$(docker compose ps -q db)" = "$db_id"
+fi
+if [[ $backend == sqlite ]]; then
+  sudo cmp "$dir/original" /usr/local/bin/marzneshin
+  sudo test ! -e "$config/repository"
 fi

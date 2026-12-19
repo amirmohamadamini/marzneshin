@@ -15,8 +15,8 @@ app = typer.Typer(no_args_is_help=True)
 
 @app.command(name="list")
 def list_users(
-    offset: Optional[int] = typer.Option(None, *utils.FLAGS["offset"]),
-    limit: Optional[int] = typer.Option(None, *utils.FLAGS["limit"]),
+    offset: Optional[int] = typer.Option(None, *utils.FLAGS["offset"], min=0),
+    limit: Optional[int] = typer.Option(None, *utils.FLAGS["limit"], min=1),
     username: Optional[List[str]] = typer.Option(
         None, *utils.FLAGS["username"], help="Search by username(s)"
     ),
@@ -26,9 +26,7 @@ def list_users(
     ),
 ):
     """
-    Displays a table of users
-
-    NOTE: Sorting is not currently available.
+    Display users ordered by username.
     """
     with GetDB() as db:
         users: list[User] = crud.get_users(
@@ -36,8 +34,17 @@ def list_users(
             offset=offset,
             limit=limit,
             usernames=username,
-            status=status,
-            admin=crud.get_admin(db, admin) if admin else None,
+            is_active=(
+                status == UserStatus.ACTIVE if status is not None else None
+            ),
+            sort=[crud.UsersSortingOptions.username],
+            admin=(
+                utils.raise_if_falsy(
+                    crud.get_admin(db, admin), f'Admin "{admin}" not found.'
+                )
+                if admin is not None
+                else None
+            ),
         )
 
         utils.print_table(
@@ -63,7 +70,9 @@ def list_users(
                         else "Unlimited"
                     ),
                     user.data_limit_reset_strategy.value,
-                    utils.readable_datetime(user.expire, include_time=False),
+                    utils.readable_datetime(
+                        user.expire_date, include_time=False
+                    ),
                     user.admin.username if user.admin else "",
                 )
                 for user in users
