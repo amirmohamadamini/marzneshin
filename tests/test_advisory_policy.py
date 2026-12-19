@@ -80,10 +80,14 @@ def test_container_removed_on_copy_error(monkeypatch):
     assert commands[-1] == ["docker", "rm", "fixture"]
 
 
-def test_http_fix_requires_exact_package():
-    data = report("Low")
+@pytest.mark.parametrize(
+    "advisory,level",
+    [("CVE-2026-103995", "Low"), ("CVE-2026-147483", "Medium")],
+)
+def test_http_fix_requires_exact_package(advisory, level):
+    data = report(level)
     match = data["matches"][0]
-    match["vulnerability"]["id"] = "CVE-2026-103995"
+    match["vulnerability"]["id"] = advisory
     _, blocked, files = policy.evaluate(data, True)
     assert blocked == 0
     assert {name for name, _ in files} == {"http/client.py"}

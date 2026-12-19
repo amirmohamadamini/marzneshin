@@ -18,6 +18,8 @@ RUN echo '@sqlite https://dl-cdn.alpinelinux.org/alpine/edge/main' >> /etc/apk/r
 # CPython b234a2b rejects control characters in POP3 commands. The file
 # differs from Alpine 3.14.11 only by that two-line upstream fix.
 ADD --chmod=0644 --checksum=sha256:a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f https://raw.githubusercontent.com/python/cpython/v3.15.3/Lib/poplib.py /runtime/usr/lib/python3.14/poplib.py
+# CPython 3.14 fix for conflicting Content-Length values.
+ADD --chmod=0644 --checksum=sha256:3b84db73b3554288c19dde9d73df2fb92803e68af6b4357e99c70ed4097aa44a https://raw.githubusercontent.com/python/cpython/03cc8bb1ea4d62d069124cebba437e2c7145021c/Lib/http/client.py /runtime/usr/lib/python3.14/http/client.py
 COPY marzneshin-cli.py /cli.py
 RUN sed -i '1c#!/opt/venv/bin/python' /cli.py
 
