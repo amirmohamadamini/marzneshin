@@ -4,37 +4,33 @@ Marzneshin manages VPN users, subscriptions, traffic limits and Marznode servers
 
 ## New installation
 
-On a fresh Linux server with Bash, Python 3 and curl, run the Docker Compose installer as root.
+On a fresh Linux server with Bash, Python 3 and curl, run the SQLite installer.
 
 ```bash
-MARZNESHIN_REPO=$(curl -fsSL https://api.github.com/repositories/1493312758 | python3 -c 'import json,sys; print(json.load(sys.stdin)["full_name"])') bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/script.sh?ref=master) install
+bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' 'https://api.github.com/repositories/1493312758/contents/install.sh?ref=master')
 ```
 
-Once the panel starts, press Ctrl+C to leave the logs. Run `marzneshin cli admin create --sudo` and follow the prompts. Configure HTTPS before exposing the dashboard.
+Once the panel starts, run `sudo marzneshin cli admin create --sudo`. Configure HTTPS before exposing the dashboard.
 
 ## Migrate from upstream
 
-For the default SQLite installation, run this in Bash on the panel server.
+Switch a supported Docker Compose panel directly to v0.8.2 with SQLite, MySQL, MariaDB or PostgreSQL.
 
 ```bash
-bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master)
+bash <(curl -fsSL -H 'Accept: application/vnd.github.raw+json' 'https://api.github.com/repositories/1493312758/contents/migrate.sh?ref=master')
 ```
 
-Schedule a short outage, pause automatic updates and stop other database writers. Review the detected installation before confirming. The switch keeps your database and nodes at the compatible v0.8.1 panel release. Never run the installer over an existing panel.
-
-Check admin login, node health and an existing subscription before reopening access. For other databases, custom deployments or unsupported protocols, see the [migration guide](docs/migration.md).
-
-For v0.8.2, follow the [separate schema upgrade](docs/migration.md#v082-upgrade) after verifying v0.8.1. The rollback command below works only before that upgrade.
+Stop other writers and automatic updates. Keep public access closed until you verify login, subscriptions and traffic. Review the detected project before confirming. The tool backs up the database and changes its schema. See the [migration guide](docs/migration.md) for requirements and custom deployments.
 
 ## Roll back
 
-To return to the previous panel after automated migration, run locally.
+To return to upstream after automated migration, run locally.
 
 ```bash
 sudo bash /var/backups/marzneshin/current/rollback.sh
 ```
 
-Rollback keeps the current database, including later writes. If you suspect corruption, stop writes and follow the [recovery guide](docs/migration.md#recovery) first.
+Rollback drains saved traffic and retains compatible writes. It removes quota and cleanup settings and cannot undo deletions. For suspected corruption, follow the [recovery guide](docs/migration.md#recovery).
 
 ## Docs
 

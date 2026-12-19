@@ -1,12 +1,17 @@
 """Real SQLite operations on a reduced upstream schema."""
 
+import importlib.util
+import os
+import subprocess
+import sys
+from unittest.mock import patch
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-from tools.migration_db import TABLES, backup, check
+from tools.migration_db import TABLES, TARGET, UPSTREAM, SQLite, backup, check
 
 
 class MigrationDatabaseTest(unittest.TestCase):
@@ -73,3 +78,68 @@ class MigrationDatabaseTest(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):
             check(self.copy)
         self.assertFalse(self.copy.exists())
+
+    def test_writer_during_conversion_preserves_live_database(self):
+        def write(*args):
+            with closing(sqlite3.connect(self.source)) as db:
+                db.execute("UPDATE users SET used_traffic=2048")
+                db.commit()
+
+        database = SQLite(self.source, "fixture", None)
+        with patch.object(database, "_convert", side_effect=write):
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                database.upgrade()
+        check(self.source, UPSTREAM)
+        self.assertEqual(
+            self.db.execute("SELECT used_traffic FROM users").fetchone(),
+            (2048,),
+        )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("alembic"),
+        "requires application dependencies",
+    )
+    def test_real_alembic_round_trip(self):
+        # Exercise the actual migrations with only the Docker boundary simulated.
+        source = self.source.parent / "real.sqlite3"
+
+        def run(path, *args):
+            command = ["-m", *args] if args[0] == "alembic" else args[1:]
+            subprocess.run(
+                [sys.executable, *command],
+                env=dict(
+                    os.environ, SQLALCHEMY_DATABASE_URL=f"sqlite:///{path}"
+                ),
+                check=True,
+                timeout=60,
+            )
+
+        def docker(*args):
+            self.assertEqual(args[args.index("--network") + 1], "none")
+            folder = Path(args[args.index("-v") + 1].split(":")[0])
+            self.assertNotEqual(folder, source.parent)
+            run(
+                folder / "snapshot.sqlite3", *args[args.index("fixture") + 1 :]
+            )
+
+        run(source, "alembic", "upgrade", UPSTREAM)
+        database = SQLite(source, "fixture", docker)
+        baseline = database.check(UPSTREAM)
+        database.upgrade()
+        self.assertEqual(database.check(TARGET), baseline)
+        with closing(sqlite3.connect(source)) as db:
+            db.execute(
+                "INSERT INTO admins(username, hashed_password) VALUES('fixture','changed')"
+            )
+            db.commit()
+        database.rollback()
+        self.assertEqual(
+            database.check(UPSTREAM)["admins"], baseline["admins"] + 1
+        )
+        with closing(sqlite3.connect(source)) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT hashed_password FROM admins WHERE username='fixture'"
+                ).fetchone(),
+                ("changed",),
+            )

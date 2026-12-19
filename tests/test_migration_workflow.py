@@ -61,7 +61,15 @@ class Workflow(unittest.TestCase):
         )
         self.startPatch(
             patch.object(
-                m.compose, "inspect_panel", return_value=(self.data, {}, "old")
+                m.compose,
+                "inspect_panel",
+                return_value=(
+                    self.data,
+                    {
+                        "SQLALCHEMY_DATABASE_URL": "sqlite:////var/lib/marzneshin/db.sqlite3"
+                    },
+                    "old",
+                ),
             )
         )
         self.startPatch(
@@ -69,10 +77,41 @@ class Workflow(unittest.TestCase):
                 m.compose, "candidate", side_effect=lambda f, p, i: i.encode()
             )
         )
-        self.startPatch(patch.object(m.db, "check", return_value={}))
-        self.backup = self.startPatch(
-            patch.object(m.db, "backup", return_value={})
-        )
+        self.server = self.startPatch(
+            patch.object(m, "database_for")
+        ).return_value
+        self.server.cid = self.server.storage = None
+        self.server.size = 10
+        self.server.check.return_value = {}
+        self.backup = self.server.backup
+        self.backup.return_value = {}
+
+    def test_failed_upgrade_downgrades_before_restarting(self):
+        self.simulate()
+        self.server.upgrade.side_effect = RuntimeError("upgrade failed")
+        self.server.check.side_effect = [
+            {},
+            {},
+            {},
+            RuntimeError("changed"),
+            {},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "upgrade failed"):
+            m.migrate()
+        self.server.rollback.assert_called_once()
+        self.assertEqual(self.backup.call_count, 3)
+        self.assertFalse(self.current.exists())
+
+    def test_failed_downgrade_keeps_recovery_state(self):
+        self.simulate()
+        m.migrate()
+        self.server.check.side_effect = [{}, RuntimeError("changed")]
+        self.server.rollback.side_effect = RuntimeError("blocked")
+        with self.assertRaisesRegex(RuntimeError, "blocked"):
+            m.rollback()
+        self.assertTrue(self.current.exists())
+        self.assertEqual(self.file.read_bytes(), m.IMAGE.encode())
+        self.assertEqual(self.ready.call_args.args[-1], "new")
 
     def test_switch_repeat_and_manual_recovery(self):
         self.simulate()
@@ -99,7 +138,7 @@ class Workflow(unittest.TestCase):
 
     def test_failed_stage(self):
         self.simulate()
-        self.backup.return_value = {"users": 5}
+        self.server.stage.side_effect = RuntimeError("staging failed")
         with self.assertRaises(RuntimeError):
             m.migrate()
         self.dc.assert_not_called()

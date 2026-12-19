@@ -2,7 +2,7 @@
 
 ## Highlights
 
-- Migrate supported upstream SQLite installations to v0.8.1 with the [one-command launcher](docs/migration.md#automated-switch-to-stable-v081). Verify that switch before upgrading to v0.8.2.
+- Migrate supported upstream SQLite installations to v0.8.1 with the [one-command launcher](docs/migration.md#direct-upgrade-to-v082). Verify that switch before upgrading to v0.8.2.
 - Panel containers now use Python 3.14 on Alpine with musl. Replace shell-based health checks and rebuild native extensions before deploying.
 - Set traffic budgets, user limits and expiration for individual admins. Existing admins start unlimited.
 - Review inactive users before manual removal and protect accounts from cleanup. No scheduled deletion runs.

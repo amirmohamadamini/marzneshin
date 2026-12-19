@@ -1,4 +1,4 @@
-"""Switch only the panel, retaining its compatible live SQLite database."""
+"""Switch only the panel, using verified native database snapshots."""
 
 import fcntl
 import hashlib
@@ -20,7 +20,7 @@ import migration_db as db
 
 ROOT = Path("/var/backups/marzneshin")
 CURRENT = ROOT / "current"
-IMAGE = "docker.io/amiramini/marzneshin@sha256:5610ec767bbef618d359d650229e55f491fb03db138cbf563472a6d0e408bf0f"
+IMAGE = "docker.io/amiramini/marzneshin@sha256:2ce40abc703961d5782ed6437148eaf05bc45561e753d5726236ba8f3f31c1ba"
 SERVICE = "marzneshin"
 
 
@@ -147,6 +147,28 @@ def start(file, project, env, image):
     ready(file, project, env, image)
 
 
+def database_for(file, project, env, data):
+    if (
+        env.get("SQLALCHEMY_DATABASE_URL")
+        == "sqlite:////var/lib/marzneshin/db.sqlite3"
+    ):
+        return db.SQLite(data / "db.sqlite3", IMAGE, docker)
+    from migration_server import Server
+
+    return Server(file, project, env, IMAGE)
+
+
+def panel_files(data, storage):
+    for root, dirs, files in os.walk(data):
+        root = Path(root)
+        dirs[:] = [name for name in dirs if root / name != storage]
+        for name in dirs + files:
+            path = root / name
+            require(not path.is_symlink(), "Back up linked data manually.")
+            if path.is_file():
+                yield path
+
+
 def rollback():
     print("Recovering previous image with current database…")
     folder = CURRENT.resolve(strict=True)
@@ -176,8 +198,26 @@ def rollback():
         == state["old"],
         "Restore the saved Docker image before retrying.",
     )
+    database = database_for(file, project, state["env"], Path(state["data"]))
+    require(
+        database.cid == state["db_cid"],
+        "Database container changed. Review recovery manually.",
+    )
     stop(file, project, (state["old"], state["image"]))
-    db.check(Path(state["database"]))
+    if (folder / "upgrade-started").exists():
+        database.check(None)
+        try:
+            database.check(db.UPSTREAM)
+        except RuntimeError:
+            print(
+                "Saving current writes before draining traffic and downgrading…"
+            )
+            recovery = Path(
+                tempfile.mkdtemp(prefix="before-rollback-", dir=folder)
+            )
+            database.backup(recovery)
+            database.rollback()
+    database.check(db.UPSTREAM)
     replace(file, (folder / "previous").read_bytes())
     start(file, project, state["env"], state["old"])
     CURRENT.unlink()
@@ -192,8 +232,6 @@ def migrate():
     docker("compose", "version")
     file, project, cid = compose.discover()
     data, env, old = original = compose.inspect_panel(file, project, cid)
-    database = data / "db.sqlite3"
-    require(not database.is_symlink(), "Database symlinks are unsupported.")
     require(
         (file.parent / ".env").is_file(), "Expected the upstream .env file."
     )
@@ -202,22 +240,36 @@ def migrate():
             a != b and a not in b.parents and b not in a.parents,
             "Use separate data, configuration and backup directories.",
         )
-    require(
-        not any(p.is_symlink() for p in data.rglob("*")),
-        "Back up linked data manually.",
-    )
     signature = fingerprint(file.parent)
-    db.check(database)
     ready(file, project, env, old)
-    print("Checking published v0.8.1 on an isolated SQLite snapshot…")
+    print("Checking published v0.8.2 and the database…", flush=True)
     docker("pull", IMAGE)
     image = docker("image", "inspect", "-f", "{{.Id}}", IMAGE)
-    require(image != old, "Already running v0.8.1.")
-    size = sum(
-        p.stat().st_size
-        for root in (data, file.parent)
-        for p in root.rglob("*")
-        if p.is_file()
+    require(image != old, "Already running v0.8.2.")
+    database = database_for(file, project, env, data)
+    database.check(db.UPSTREAM)
+    storage = database.storage
+    if storage:
+        require(
+            storage != data
+            and storage not in data.parents
+            and storage != ROOT
+            and storage not in ROOT.parents
+            and ROOT not in storage.parents
+            and storage != file.parent
+            and storage not in file.parents
+            and file.parent not in storage.parents,
+            "Separate database storage from configuration and backups.",
+        )
+    size = sum(p.stat().st_size for p in panel_files(data, storage))
+    size += sum(
+        p.stat().st_size for p in file.parent.rglob("*") if p.is_file()
+    )
+    size += database.size
+    require(
+        shutil.disk_usage(storage or data).free
+        > 4 * database.size + 100_000_000,
+        "Free more space on the database volume.",
     )
     image_size = int(docker("image", "inspect", "-f", "{{.Size}}", old))
     require(
@@ -225,32 +277,20 @@ def migrate():
         "Free more backup disk space.",
     )
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-        copy = Path(temp) / "db.sqlite3"
-        counts = db.backup(database, copy)
-        docker(
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "-v",
-            f"{temp}:/stage",
-            "-e",
-            "SQLALCHEMY_DATABASE_URL=sqlite:////stage/db.sqlite3",
-            IMAGE,
-            "alembic",
-            "upgrade",
-            "head",
+        print(
+            "Rehearsing upgrade and downgrade on an isolated copy…", flush=True
         )
-        require(db.check(copy) == counts, "Staging changed record counts.")
+        database.backup(Path(temp))
+        database.stage(Path(temp))
     candidate = compose.candidate(file, project, IMAGE)
     print(
-        f"Project {project}, {file}, SQLite {database}, port {int(env.get('UVICORN_PORT',8000))}"
+        f"Project {project}, {file}, database {env['SQLALCHEMY_DATABASE_URL'].split('://')[0]}, storage {data}, port {int(env.get('UVICORN_PORT',8000))}"
     )
     print("Pause other writers and deployments. Only the panel will restart.")
     print(
-        "Rollback keeps live writes. It cannot undo deletions or external node changes."
+        "Rollback drains traffic and retains compatible writes. It removes quotas and cleanup metadata, may reactivate quota-paused users and cannot undo deletions."
     )
-    if input("Switch to v0.8.1? [y/N] ").strip().lower() not in ("y", "yes"):
+    if input("Switch to v0.8.2? [y/N] ").strip().lower() not in ("y", "yes"):
         return
     folder = Path(tempfile.mkdtemp(prefix="switch-", dir=ROOT))
     tag = f"local/marzneshin:{folder.name}"
@@ -271,7 +311,8 @@ def migrate():
                 resolved=compose.config(file, project, previous),
                 file=str(file),
                 project=project,
-                database=str(database),
+                data=str(data),
+                db_cid=database.cid,
                 old=old,
                 image=image,
                 tag=tag,
@@ -284,20 +325,37 @@ def migrate():
         and original == compose.inspect_panel(file, project, cid),
         "Deployment changed. Inspect it before retrying.",
     )
+    require(
+        database_for(file, project, env, data).cid == database.cid,
+        "Database changed.",
+    )
     print("Backup:", folder, flush=True)
     CURRENT.symlink_to(folder)
     try:
         stop(file, project, (old,), cid)
-        shutil.copytree(data, folder / "data", symlinks=True)
-        counts = db.backup(database, folder / "snapshot.sqlite3")
+        shutil.copytree(
+            data,
+            folder / "data",
+            symlinks=True,
+            ignore=lambda root, names: [
+                name for name in names if Path(root) / name == storage
+            ],
+        )
+        counts = database.backup(folder)
         require(
-            counts == db.check(database)
+            counts == database.check(db.UPSTREAM)
             and fingerprint(file.parent) == signature,
             "Deployment changed during backup.",
         )
+        (folder / "upgrade-started").touch(exist_ok=False)
+        database.upgrade()
+        require(
+            database.check(db.TARGET) == counts,
+            "Record counts changed during upgrade.",
+        )
         replace(file, candidate)
         start(file, project, env, image)
-        db.check(database)
+        database.check(db.TARGET)
     except BaseException:
         rollback()
         raise
@@ -343,7 +401,7 @@ if __name__ == "__main__":
         print(
             str(error)
             if type(error) is RuntimeError
-            else "Migration stopped. Check Docker, Compose, configuration and SQLite permissions."
+            else "Migration stopped. Check Docker, Compose, configuration and database permissions."
         )
         if CURRENT.is_symlink():
             print(
