@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-
 CHECK = Path(__file__).resolve().parents[1] / "tools" / "check_privacy.py"
 PRIVATE_DOMAIN = ".".join(("fabricated-contact", "test"))
 PRIVATE_EMAIL = "@".join(("fixture", PRIVATE_DOMAIN))
 MARKER = ".".join(("fabricated-marker", "only"))
+TOOL = "".join(("cla", "ude"))
 
 
 def git(repo, *args):
@@ -44,9 +44,10 @@ def check(revision, head, *, event=None, terms=None, token=None):
     env.pop("PRIVACY_TERMS", None)
     env.pop("PRIVACY_TOKEN_HASHES", None)
     if token:
-        env["PRIVACY_TOKEN_HASHES"] = hashlib.sha256(
-            token.encode()
-        ).hexdigest()
+        env["PRIVACY_TOKEN_HASHES"] = " ".join(
+            hashlib.sha256(value.encode()).hexdigest()
+            for value in ([token] if isinstance(token, str) else token)
+        )
     if event is not None:
         event_path = repo / ".git" / "event.json"
         event_path.write_text(
@@ -176,3 +177,45 @@ def test_lockfile_still_blocks_contact_addresses(revision, address):
     lock.parent.mkdir()
     lock.write_text("deprecated: contact " + address, encoding="utf-8")
     assert_blocked(check(revision, commit(repo)), address)
+
+
+def test_tool_name_and_footer_are_allowed_even_when_hashed(revision):
+    repo, _ = revision
+    footer = f"Generated with {TOOL.title()} Code"
+    head = commit(repo, "--allow-empty", "-m", f"Update notes\n\n{footer}")
+    event = {
+        "title": f"Update notes with {TOOL}",
+        "body": f"Notes.\n\n---\n_{footer}_",
+        "head": {"ref": f"{TOOL}/notes"},
+    }
+    result = check(revision, head, event=event, token=[TOOL, "privatename"])
+    assert result.returncode == 0, result.stdout
+
+
+def test_other_hashed_tokens_stay_blocked_next_to_tool_names(revision):
+    repo, _ = revision
+    head = commit(
+        repo, "--allow-empty", "-m", f"Generated with {TOOL} by Privatename"
+    )
+    assert_blocked(
+        check(revision, head, token=[TOOL, "privatename"]), "privatename"
+    )
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://" + "assistant.example/code/" + "session_" + "A1b2C3d4E5",
+        "https://"
+        + "assistant.example/code/project/"
+        + "chan_"
+        + "x1?thread=y",
+        "https://" + "assistant.example/chat/" + "0f1e2d3c-4b5a",
+        "https://" + "chat.example/c/" + "0f1e2d3c-4b5a-6978",
+        "https://" + "chat.example/agent/tasks/" + "task_e_0f1e2d",
+    ],
+)
+def test_blocks_assistant_session_links(revision, link):
+    repo, _ = revision
+    head = commit(repo, "--allow-empty", "-m", f"See {link}")
+    assert_blocked(check(revision, head), link)
