@@ -57,6 +57,11 @@ const tryParse = (value: unknown) => {
     }
 };
 
+const lockedKeys: Record<"sing-box" | "clash", string[]> = {
+    "sing-box": ["type", "tag", "detour", "uuid", "password"],
+    clash: ["name", "type", "uuid", "password", "dialer-proxy"],
+};
+
 const OverrideEditor = ({
     name,
     format,
@@ -81,10 +86,7 @@ const OverrideEditor = ({
         <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
                 {t("page.subscription-templates.override-help", {
-                    locked:
-                        format === "sing-box"
-                            ? "type, tag, detour, uuid, password"
-                            : "name, type, uuid, password, dialer-proxy",
+                    locked: lockedKeys[format as "sing-box" | "clash"].join(", "),
                 })}
             </p>
             {generated !== undefined && (
@@ -132,7 +134,21 @@ const OverrideEditor = ({
                         readOnly
                         height="20vh"
                         language="json"
-                        value={JSON.stringify(merge(generated, parsed), null, 2)}
+                        value={JSON.stringify(
+                            merge(
+                                generated,
+                                Object.fromEntries(
+                                    Object.entries(parsed).filter(
+                                        ([key]) =>
+                                            !lockedKeys[
+                                                format as "sing-box" | "clash"
+                                            ].includes(key),
+                                    ),
+                                ),
+                            ),
+                            null,
+                            2,
+                        )}
                     />
                 </>
             )}
