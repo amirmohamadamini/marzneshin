@@ -5,81 +5,58 @@ on:
     branches: [ "master" ]
     paths:
       - "dashboard/**"
+      - ".github/workflows/dashboard-ci.yml"
   pull_request:
     branches: [ "master" ]
     paths:
       - "dashboard/**"
+      - ".github/workflows/dashboard-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  # One job installs the dependencies once, then lints, tests and builds.
+  dashboard:
+    name: Lint, test and build
     env:
       VITE_BASE_API: /api/
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ./dashboard
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
         name: Install pnpm
         with:
           version: 9
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
 
-      - uses: actions/cache@v5
-        name: Setup pnpm cache
+      - uses: actions/setup-node@v6
         with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
 
       - name: 📥 Install deps
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint Dashboard
         run: pnpm lint
 
-  build:
-    needs: [ lint ]
-    env:
-      VITE_BASE_API: /api/
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./dashboard
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: '0'
-
-      - uses: pnpm/action-setup@v6
-        name: Install pnpm
-        with:
-          version: 9
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - uses: actions/cache@v5
-        name: Setup pnpm cache
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - name: 📥 Install deps
-        run: pnpm install
+      - name: Unit tests
+        run: pnpm test
 
       - name: Set Git version for PRs
         if: github.event_name == 'pull_request'
-        id: get_version_pr
         run: |
           LATEST_TAG=${{ github.ref_name }}
           LATEST_COMMIT=${{ github.sha }}
@@ -93,37 +70,4 @@ jobs:
         with:
           name: artifact
           path: dashboard/dist
-
-  unit-test:
-    needs: [ lint, build ]
-    env:
-      VITE_BASE_API: /api/
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./dashboard
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: pnpm/action-setup@v6
-        name: Install pnpm
-        with:
-          version: 9
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - uses: actions/cache@v5
-        name: Setup pnpm cache
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - name: 📥 Install deps
-        run: pnpm install
-
-      - name: Build Dashboard
-        run: pnpm test
+          retention-days: 7

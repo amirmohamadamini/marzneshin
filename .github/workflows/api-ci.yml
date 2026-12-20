@@ -4,21 +4,39 @@ on:
     branches: [ "master" ]
     paths:
       - 'app/**'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - '.github/workflows/api-ci.yml'
   pull_request:
     branches: [ "master" ]
     paths:
       - 'app/**'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - '.github/workflows/api-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.15
         uses: actions/setup-python@v6
         with:
           python-version: "3.15"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       # The formatter configuration preserves released migrations.
       - name: Check formatting
