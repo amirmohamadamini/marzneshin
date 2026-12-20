@@ -33,6 +33,8 @@ class Cancelled(Exception):
 
 
 switched = False
+# True once a running panel was found, so failures can say it still runs.
+discovered = False
 
 
 def require(condition, message):
@@ -44,8 +46,16 @@ def docker(*args):
     return compose.docker(*args, timeout=None).decode().strip()
 
 
+def say(*parts):
+    """Print progress. A closed or broken terminal must never stop recovery."""
+    try:
+        print(*parts, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def step(message):
-    print(message, flush=True)
+    say(message)
 
 
 def gigabytes(size):
@@ -215,9 +225,7 @@ def panel_files(data, storage):
 
 
 def rollback():
-    print(
-        "Restoring the previous panel with the current database…", flush=True
-    )
+    say("Restoring the previous panel with the current database…")
     folder = CURRENT.resolve(strict=True)
     state = json.loads((folder / "state.json").read_text())
     file = Path(state["file"])
@@ -259,7 +267,7 @@ def rollback():
         try:
             database.check(db.UPSTREAM)
         except RuntimeError:
-            print(
+            say(
                 "Saving current writes before draining traffic and downgrading…"
             )
             recovery = Path(
@@ -272,7 +280,7 @@ def rollback():
     start(file, project, state["env"], state["old"])
     cli.apply(folder, restore=True)
     CURRENT.unlink()
-    print("Previous panel restored. Backup retained at", folder)
+    say("Previous panel restored. Backup retained at", folder)
 
 
 def migrate():
@@ -284,6 +292,8 @@ def migrate():
     )
     step("Step 1/5: Finding the running panel…")
     file, project, cid = compose.discover()
+    global discovered
+    discovered = True
     data, env, old = original = compose.inspect_panel(file, project, cid)
     require(
         (file.parent / ".env").is_file(), "Expected the upstream .env file."
@@ -350,7 +360,7 @@ def migrate():
         )
     candidate = compose.candidate(file, project, IMAGE)
     kind = env["SQLALCHEMY_DATABASE_URL"].split("://")[0].split("+")[0]
-    print(
+    say(
         "\nAll checks passed. Ready to switch this panel to v0.8.2:\n"
         f"  Compose project: {project} ({file})\n"
         f"  Database:        {kind}\n"
@@ -446,14 +456,18 @@ def migrate():
         database.check(db.TARGET)
         cli.apply(folder)
     except BaseException as error:
-        print(
+        say(
             f"\nThe switch failed: {describe(error)}\n"
-            "Restoring the previous panel automatically…",
-            flush=True,
+            "Restoring the previous panel automatically…"
         )
-        rollback()
-        raise
-    print(
+        try:
+            rollback()
+        except BaseException as failure:
+            # Keep the original failure as the error to report; the restore
+            # failure is shown on its own and the recovery state stays.
+            say(f"The automatic restore failed: {describe(failure)}")
+        raise error
+    say(
         "\nDone. The panel now runs v0.8.2.\n"
         "Before you reopen access, sign in with an existing admin and check\n"
         "users, nodes and a subscription link.\n"
@@ -479,38 +493,69 @@ def describe(error):
     return f"Unexpected {type(error).__name__}."
 
 
-if __name__ == "__main__":
-    os.umask(0o077)
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, interrupt)
+def preflight():
+    require(
+        shutil.which("docker"),
+        "Docker is not installed. Install Docker and Docker Compose v2 first.",
+    )
+    # Check the target before any daemon call: a remote DOCKER_HOST or
+    # context must never receive a request, not even docker info.
+    local = "unix:///var/run/docker.sock"
+    try:
+        endpoint = not os.getenv("DOCKER_HOST") and docker(
+            "context", "inspect", "-f", "{{.Endpoints.docker.Host}}"
+        )
+    except RuntimeError:
+        endpoint = None
+    require(
+        endpoint == local,
+        "Use the default local Docker socket (unset DOCKER_HOST and "
+        "DOCKER_CONTEXT, then run: docker context use default).",
+    )
+    try:
+        docker("info", "-f", "{{.ServerVersion}}")
+    except RuntimeError:
+        raise RuntimeError(
+            "Docker is not running. Start it with: sudo systemctl start docker"
+        ) from None
+    try:
+        docker("compose", "version")
+    except RuntimeError:
+        raise RuntimeError(
+            "Docker Compose v2 (the 'docker compose' command) is required. "
+            "Install the docker-compose-plugin package."
+        ) from None
+
+
+def report(error, argv):
+    active = CURRENT.is_symlink()
+    if isinstance(error, (KeyboardInterrupt, EOFError)) and not (
+        active or switched
+    ):
+        say("\nCancelled. Nothing was changed.")
+        return 1
+    say("\nError:", describe(error))
+    if active:
+        say(
+            "The panel may still be offline. Your backup is in",
+            CURRENT.resolve(),
+            "\nFix the problem above, then retry the recovery: sudo bash",
+            CURRENT / "rollback.sh",
+        )
+    elif not switched and argv != ["rollback"]:
+        say(
+            "Nothing was changed. The old panel is still running."
+            if discovered
+            else "Nothing was changed."
+        )
+    say("Help: see docs/migration.md in the fork repository.")
+    return 1
+
+
+def main(argv):
     try:
         require(os.geteuid() == 0, "Run this as root, for example with sudo.")
-        require(
-            shutil.which("docker"),
-            "Docker is not installed. Install Docker and Docker Compose v2 first.",
-        )
-        try:
-            docker("info", "-f", "{{.ServerVersion}}")
-        except RuntimeError:
-            raise RuntimeError(
-                "Docker is not running. Start it with: sudo systemctl start docker"
-            ) from None
-        try:
-            docker("compose", "version")
-        except RuntimeError:
-            raise RuntimeError(
-                "Docker Compose v2 (the 'docker compose' command) is required. "
-                "Install the docker-compose-plugin package."
-            ) from None
-        require(
-            not os.getenv("DOCKER_HOST")
-            and docker(
-                "context", "inspect", "-f", "{{.Endpoints.docker.Host}}"
-            )
-            == "unix:///var/run/docker.sock",
-            "Use the default local Docker socket (unset DOCKER_HOST and "
-            "run: docker context use default).",
-        )
+        preflight()
         ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(
             ROOT.stat().st_uid == 0
@@ -525,7 +570,7 @@ if __name__ == "__main__":
                 raise RuntimeError(
                     "Another migration or rollback is running. Wait for it to finish."
                 ) from None
-            if sys.argv[1:] == ["rollback"]:
+            if argv == ["rollback"]:
                 require(
                     CURRENT.resolve() == HERE,
                     "This rollback is no longer active.",
@@ -534,23 +579,14 @@ if __name__ == "__main__":
             else:
                 migrate()
     except Cancelled:
-        print("Cancelled. Nothing was changed.")
+        say("Cancelled. Nothing was changed.")
     except BaseException as error:
-        active = CURRENT.is_symlink()
-        if isinstance(error, (KeyboardInterrupt, EOFError)) and not (
-            active or switched
-        ):
-            print("\nCancelled. Nothing was changed.")
-            sys.exit(1)
-        print("\nError:", describe(error))
-        if active:
-            print(
-                "The panel may still be offline. Your backup is in",
-                CURRENT.resolve(),
-                "\nFix the problem above, then retry the recovery: sudo bash",
-                CURRENT / "rollback.sh",
-            )
-        elif not switched and sys.argv[1:] != ["rollback"]:
-            print("Nothing was changed. The old panel is still running.")
-        print("Help: see docs/migration.md in the fork repository.")
-        sys.exit(1)
+        return report(error, argv)
+    return 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
+    sys.exit(main(sys.argv[1:]))
