@@ -503,6 +503,36 @@
         }
       },
       "padding": "Padding"
+    },
+    "subscription-templates": {
+      "title": "Subscription templates",
+      "description": "Edit the Xray, sing-box and Clash templates that subscription links return. Without a panel default, the template from .env or the built-in one is used.",
+      "format": "Client format",
+      "template": "Template",
+      "new": "New template",
+      "default": "default",
+      "using-builtin": "No panel default for this format yet, so the .env or built-in template is in use.",
+      "set-default": "Use as panel default",
+      "load-builtin": "Load built-in",
+      "preview-title": "Preview what a client receives",
+      "saved": "Template {{name}} saved",
+      "deleted": "Template {{name}} deleted",
+      "client": "Client",
+      "by-user-agent": "By User-Agent rules",
+      "user-agent": "User-Agent",
+      "preview": "Preview",
+      "result": "Client type: {{client}}, content type: {{type}}",
+      "matched-rule": "Matched rule",
+      "override-help": "This JSON is merged into the generated entry for this host only. Objects merge key by key, null removes a key, and other values replace. These keys are set by the panel and ignored: {{locked}}.",
+      "generated": "Generated for this host",
+      "not-supported": "This client format does not support this host.",
+      "override": "Override for this host",
+      "invalid-json": "Not valid JSON yet: the override must be a JSON object.",
+      "merged": "Result after the override",
+      "xray-template": "Xray template",
+      "panel-default": "Panel default",
+      "save-host-first": "Save the host first to see what each client receives.",
+      "host-section": "Client templates"
     }
   },
   "events": {
