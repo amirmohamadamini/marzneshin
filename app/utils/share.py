@@ -245,22 +245,11 @@ def generate_user_configs(
     user_id: int,
     format_variables: dict,
     chaining_support: bool,
-    db=None,
+    db,
     host_draft: dict | None = None,
 ) -> Union[List, str]:
     salt = secrets.token_hex(8)
     configs = []
-
-    if db is None:
-        with GetDB() as session:
-            return generate_user_configs(
-                key,
-                user_id,
-                format_variables,
-                chaining_support,
-                db=session,
-                host_draft=host_draft,
-            )
 
     hosts = get_hosts_for_user(db, user_id)
     choices = {h.id: host_choices(h) for h in hosts}

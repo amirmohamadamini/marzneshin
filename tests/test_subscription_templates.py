@@ -297,6 +297,26 @@ def test_sing_box_and_clash_overrides(use_engine):
     db.close()
 
 
+@pytest.mark.parametrize("client", ["clash", "clash-meta"])
+def test_clash_override_applies_to_both_clash_formats(use_engine, client):
+    with Session(use_engine) as db:
+        db.get(InboundHost, 1).clash_override = {
+            "udp": False,
+            "name": "hijack",
+            "skip-cert-verify": True,
+        }
+        db.commit()
+    db, alice = user(use_engine)
+    clash = yaml.safe_load(share.generate_subscription(alice, client))
+    nodes = {p["name"]: p for p in clash["proxies"]}
+    assert "hijack" not in nodes  # locked keys are ignored
+    assert nodes["first"]["udp"] is False
+    assert nodes["first"]["skip-cert-verify"] is True
+    assert nodes["second"]["udp"] is True
+    assert "skip-cert-verify" not in nodes["second"]
+    db.close()
+
+
 def test_draft_preview_does_not_touch_saved(use_engine):
     db, alice = user(use_engine)
     out = json.loads(

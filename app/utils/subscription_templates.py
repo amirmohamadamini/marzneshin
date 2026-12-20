@@ -358,7 +358,9 @@ class PanelSingBoxConfig(SingBoxConfig):
         )
 
 
-class PanelClashConfig(ClashConfig):
+class _PanelClash:
+    """Template text and host overrides for both Clash renderers."""
+
     def __init__(self, template: str, swallow_errors=True):
         self.template_data = template
         self._swallow_errors = swallow_errors
@@ -372,18 +374,12 @@ class PanelClashConfig(ClashConfig):
         )
 
 
-class PanelClashMetaConfig(ClashMetaConfig):
-    def __init__(self, template: str, swallow_errors=True):
-        self.template_data = template
-        self._swallow_errors = swallow_errors
-        self._configs = []
+class PanelClashConfig(_PanelClash, ClashConfig):
+    pass
 
-    def _get_node(self, config: V2Data):
-        return _apply(
-            super()._get_node(config),
-            getattr(config, CLASH_OVERRIDE_ATTR, None),
-            TemplateFormat.clash,
-        )
+
+class PanelClashMetaConfig(_PanelClash, ClashMetaConfig):
+    pass
 
 
 HANDLERS = {

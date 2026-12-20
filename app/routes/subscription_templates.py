@@ -166,7 +166,7 @@ def preview(request: PreviewRequest, db: DBDep):
                 raise HTTPException(
                     status_code=422, detail=result.model_dump()
                 )
-        _check_xray_template(db, request.host.xray_template_id)
+        check_xray_template(db, request.host.xray_template_id)
         host_draft = request.host.model_dump()
 
     settings = SubscriptionSettings.model_validate(
@@ -301,7 +301,7 @@ def host_generated(host_id: int, db: DBDep, username: str | None = None):
     )
 
 
-def _check_xray_template(db, template_id: int | None):
+def check_xray_template(db, template_id: int | None):
     if template_id is None:
         return
     found = (
@@ -316,9 +316,6 @@ def _check_xray_template(db, template_id: int | None):
         raise HTTPException(
             status_code=422, detail="xray_template_id is not an Xray template"
         )
-
-
-check_xray_template = _check_xray_template
 
 
 @router.get("/{id}", response_model=SubscriptionTemplateResponse)
