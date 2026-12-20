@@ -110,6 +110,12 @@ Stop if either command fails. Downgrade refuses to drop a table with pending sam
 
 Optional slow-query warnings are disabled by default. To enable them, set `SQLALCHEMY_SLOW_QUERY_MS=250` and restart. Remove the setting or set it to zero to disable them.
 
+## Subscription templates in the panel
+
+Revision `3c9e1f7a2b64` adds the `subscription_templates` table and three nullable host columns: `xray_template_id`, `sing_box_override` and `clash_override`. Existing installs behave as before until an admin saves a template. The `*_SUBSCRIPTION_TEMPLATE` files in `.env` still apply when no panel default exists for a format. A panel default takes priority over them once set.
+
+To roll back, stop the panel and run `alembic downgrade 61b7ca2de5f4` before starting the older image. The downgrade drops saved templates and host overrides. Export any templates you want to keep first.
+
 ## Admin passwords and rollback
 
 The direct bcrypt implementation accepts existing panel hashes without rewriting them. No password reset or database migration is required. Newly set passwords use the same bcrypt format and cost as v0.8.1. As before, only the first 72 UTF-8 bytes affect bcrypt verification. Check an existing admin login after upgrading. If rolling back, keep the current database and use the most recent password, including any change made after the upgrade. For a source rollback, reinstall the dependencies from the older revision.
