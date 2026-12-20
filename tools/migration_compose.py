@@ -21,7 +21,9 @@ def docker(*args, content=None, timeout=60):
         ).stdout
     except (OSError, subprocess.SubprocessError):
         # Name only the subcommand: arguments and output can hold settings.
-        command = " ".join(args[:2] if args[0] in ("compose", "image") else args[:1])
+        command = " ".join(
+            args[:2] if args[0] in ("compose", "image") else args[:1]
+        )
         raise RuntimeError(
             f"The command 'docker {command}' failed. Check that Docker is "
             "running and the panel's Compose files are valid."
@@ -68,9 +70,13 @@ def discover():
     print("Several Marzneshin panels are running:")
     for index, (file, project, cid) in enumerate(matches, 1):
         print(f"  {index}. {project} ({file})")
-    choice = input(f"Which one should be migrated? [1-{len(matches)}] ").strip()
+    choice = input(
+        f"Which one should be migrated? [1-{len(matches)}] "
+    ).strip()
     if choice not in map(str, range(1, len(matches) + 1)):
-        raise RuntimeError("No valid panel number was entered. Nothing was changed.")
+        raise RuntimeError(
+            "No valid panel number was entered. Nothing was changed."
+        )
     return matches[int(choice) - 1]
 
 

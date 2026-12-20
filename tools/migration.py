@@ -216,7 +216,9 @@ def panel_files(data, storage):
 
 
 def rollback():
-    print("Restoring the previous panel with the current database…", flush=True)
+    print(
+        "Restoring the previous panel with the current database…", flush=True
+    )
     folder = CURRENT.resolve(strict=True)
     state = json.loads((folder / "state.json").read_text())
     file = Path(state["file"])
@@ -366,7 +368,10 @@ def migrate():
         "cleanup settings, may reactivate users paused by quotas, and cannot undo\n"
         "deleted users.\n"
     )
-    if input("Switch to v0.8.2 now? [y/N] ").strip().lower() not in ("y", "yes"):
+    if input("Switch to v0.8.2 now? [y/N] ").strip().lower() not in (
+        "y",
+        "yes",
+    ):
         raise Cancelled()
     step("Step 5/5: Backing up and switching the panel…")
     folder = Path(tempfile.mkdtemp(prefix="switch-", dir=ROOT))
