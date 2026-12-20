@@ -51,6 +51,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Reuse today's installed advisory database: installing it takes up to
+      # two minutes. Grype still checks for a newer build before scanning.
+      - &grype-day
+        name: Choose the advisory database cache
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - &grype-db
+        name: Restore the advisory database
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/grype/db
+          key: grype-db-${{ steps.day.outputs.day }}
       - name: Review source manifests and lockfiles
         uses: &grype anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         id: scan
@@ -105,6 +117,8 @@ jobs:
           pnpm build
       - name: Build local candidate without publishing
         run: docker build --pull -t panel-check:local .
+      - *grype-day
+      - *grype-db
       - name: Review installed packages
         uses: *grype
         id: scan

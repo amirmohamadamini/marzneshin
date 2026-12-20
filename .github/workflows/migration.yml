@@ -3,8 +3,21 @@ name: Python Alembic Migration Tests
 on:
   push:
     branches: master
+    paths-ignore: &skip
+      - 'dashboard/**'
+      - 'docs/**'
+      - '**.md'
+      - 'LICENSE'
   pull_request:
     branches: master
+    paths-ignore: *skip
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   migration-workflow:
@@ -16,12 +29,13 @@ jobs:
         db: [sqlite, mysql, mariadb, postgres]
     steps:
       - uses: actions/checkout@v6
-      - if: matrix.db == 'sqlite'
-        run: python3 -m unittest discover -s tests -p "test_migration_*.py"
+        with:
+          persist-credentials: false
       - run: bash tests/smoke_switch.sh ${{ matrix.db }}
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -76,17 +90,20 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.15'
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-alembic pymysql psycopg psycopg-binary
+          pip install pytest pytest-alembic pytest-xdist pymysql psycopg psycopg-binary
 
       - name: Set DATABASE_URL
         run: |
@@ -106,7 +123,8 @@ jobs:
           esac
 
       - name: Run Alembic Tests
-        run: pytest tests/ -v --disable-warnings
+        # Files run in parallel; tests within a file share one worker.
+        run: pytest tests/ -v --disable-warnings -n auto --dist loadfile
 
   fresh-install:
     runs-on: ubuntu-latest
