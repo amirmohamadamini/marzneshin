@@ -26,6 +26,7 @@ from app.models.node import (
     NodeResponse,
     NodeSettings,
     NodeStatus,
+    NodeConnectionBackend,
     BackendConfig,
     BackendStats,
 )
@@ -127,6 +128,21 @@ async def modify_node(
     db_node = crud.get_node_by_id(db, node_id)
     if not db_node:
         raise HTTPException(status_code=404, detail="Node not found")
+
+    proxy_url = (
+        modified_node.proxy_url
+        if "proxy_url" in modified_node.model_fields_set
+        else db_node.proxy_url
+    )
+    if (
+        proxy_url
+        and (modified_node.connection_backend or db_node.connection_backend)
+        == NodeConnectionBackend.grpcio
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="A proxy needs the grpclib connection backend",
+        )
 
     db_node = crud.update_node(db, db_node, modified_node)
 
