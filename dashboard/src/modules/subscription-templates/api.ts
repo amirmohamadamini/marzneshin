@@ -46,11 +46,15 @@ export type PreviewRequest = {
     username: string;
     client: PreviewClient;
     user_agent?: string;
+    /** The client's Accept header; text/html can select the HTML page. */
+    accept?: string;
     draft?: { format: TemplateFormat; content: string };
     host?: HostDraft;
 };
 export type PreviewResult = {
     client: string;
+    /** The HTTP status the live link answers with. */
+    status_code: number;
     matched_rule: string | null;
     media_type: string;
     headers: Record<string, string>;

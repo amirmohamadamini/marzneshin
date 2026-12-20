@@ -112,12 +112,18 @@ class PreviewRequest(BaseModel):
     username: str
     client: PreviewClient = PreviewClient.auto
     user_agent: str = Field("", max_length=512)
+    # The Accept header the client sends. With client "auto" and
+    # template_on_acceptance on, text/html gets the HTML page, as on the
+    # live link. An explicit client ignores it, like /sub/.../{client}.
+    accept: str = Field("", max_length=512)
     draft: TemplateDraft | None = None
     host: HostDraft | None = None
 
 
 class PreviewResponse(BaseModel):
     client: str
+    # The HTTP status the live link answers with (404 for blocked clients).
+    status_code: int = 200
     matched_rule: str | None = None
     media_type: str
     headers: dict[str, str]

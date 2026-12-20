@@ -1,5 +1,4 @@
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
@@ -29,9 +28,13 @@ from app.models.subscription_template import (
     TemplateLintRequest,
 )
 from app.models.user import UserResponse
+from app.routes.subscription import (
+    media_type,
+    resolve_client,
+    subscription_headers,
+)
 from app.utils.share import (
     create_config,
-    encode_title,
     generate_subscription,
     generate_subscription_template,
     setup_format_variables,
@@ -53,16 +56,6 @@ router = APIRouter(
 )
 
 NOT_FOUND = "Template not found"
-
-MEDIA_TYPES = {
-    "links": "text/plain",
-    "base64-links": "text/plain",
-    "xray": "application/json",
-    "sing-box": "application/json",
-    "clash": "text/yaml",
-    "clash-meta": "text/yaml",
-    "template": "text/html",
-}
 
 
 def _response(db, template: SubscriptionTemplate):
@@ -180,59 +173,47 @@ def preview(request: PreviewRequest, db: DBDep):
         db.query(Settings.subscription).first()[0]
     )
     user = UserResponse.model_validate(db_user)
-    headers = {
-        "content-disposition": f'attachment; filename="{user.username}"',
-        "profile-web-page-url": user.subscription_url,
-        "support-url": settings.support_link,
-        "profile-title": encode_title(settings.profile_title),
-        "profile-update-interval": str(settings.update_interval),
-        "subscription-userinfo": "; ".join(
-            f"{k}={v}"
-            for k, v in {
-                "upload": 0,
-                "download": user.used_traffic,
-                "total": user.data_limit or 0,
-                "expire": (
-                    int(user.expire_date.timestamp())
-                    if user.expire_strategy == "fixed_date"
-                    else 0
-                ),
-            }.items()
-        ),
-    }
 
+    # Same choice, headers and media types as the live link
+    # (app/routes/subscription.py). The preview never records a
+    # subscription update and never shuffles, so repeated previews match.
     client, matched = request.client.value, None
     if request.client == PreviewClient.auto:
-        client = None
-        for rule in settings.rules:
-            if re.match(rule.pattern, request.user_agent):
-                client, matched = rule.result.value, rule.pattern.pattern
-                break
+        client, matched = resolve_client(
+            settings, request.user_agent, request.accept
+        )
         if client is None:
             return PreviewResponse(
                 client="none",
-                media_type="text/plain",
+                media_type="application/json",
                 headers={},
-                body=None,
-                note="No User-Agent rule matches, so this client gets no "
-                "subscription content.",
+                body="null",
+                note="No User-Agent rule matches, so this client gets a "
+                "JSON null instead of a subscription.",
             )
         if client == "block":
             return PreviewResponse(
                 client=client,
+                status_code=404,
                 matched_rule=matched,
-                media_type="text/plain",
+                media_type="application/json",
                 headers={},
-                body=None,
+                body='{"detail":"Not Found"}',
                 note="This User-Agent is blocked and gets a 404.",
             )
         if client == "template":
             return PreviewResponse(
                 client=client,
                 matched_rule=matched,
-                media_type="text/html",
+                media_type=media_type(client),
                 headers={},
                 body=generate_subscription_template(db_user, settings),
+                note=(
+                    None
+                    if matched
+                    else "The Accept header asks for HTML, so the "
+                    "subscription page is returned before any rule."
+                ),
             )
 
     body = generate_subscription(
@@ -249,9 +230,15 @@ def preview(request: PreviewRequest, db: DBDep):
     return PreviewResponse(
         client=client,
         matched_rule=matched,
-        media_type=MEDIA_TYPES[client],
-        headers=headers,
+        media_type=media_type(client),
+        headers=subscription_headers(user, settings, user.subscription_url),
         body=body,
+        note=(
+            "The live link shuffles the order on each request; this "
+            "preview keeps the stored order."
+            if settings.shuffle_configs
+            else None
+        ),
     )
 
 
