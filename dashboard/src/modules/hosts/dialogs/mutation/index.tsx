@@ -79,7 +79,12 @@ export const HostsMutationDialog: FC<HostMutationDialogProps> = ({
     const submit = (values: HostWithProfileSchemaType) => {
         const host = transformFormValueHttpHeaders(transformFormValue(values));
         if (entity && entity.id !== undefined) {
-            updateMutation.mutate({ hostId: entity.id, host });
+            // The API replaces the whole host, so keep the fields this form
+            // does not edit (protocol, services, chains, universal, ...).
+            const kept: Record<string, unknown> = { ...entity };
+            delete kept.id;
+            delete kept.inboundId;
+            updateMutation.mutate({ hostId: entity.id, host: { ...kept, ...host } });
             onOpenChange(false);
         } else if (inboundId !== undefined) {
             createMutation.mutate({ inboundId, host });
@@ -98,7 +103,7 @@ export const HostsMutationDialog: FC<HostMutationDialogProps> = ({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange} defaultOpen={true}>
-            <DialogContent className="min-w-full h-full md:h-auto md:min-w-[32rem]">
+            <DialogContent className="min-w-full h-full md:h-auto md:max-h-[90vh] overflow-y-auto md:min-w-[32rem]">
                 <ScrollArea className="flex flex-col h-full p-0">
                     <DialogHeader className="mb-3">
                         <DialogTitle className="text-primary">

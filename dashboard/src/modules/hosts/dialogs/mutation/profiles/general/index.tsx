@@ -15,6 +15,7 @@ import {
 } from "@marzneshin/common/components";
 import { SettingSection } from "@marzneshin/modules/hosts";
 import { useTranslation } from "react-i18next";
+import { HostClientTemplates } from "@marzneshin/modules/subscription-templates/host-client-templates";
 
 export const GeneralProfileFields = () => {
     const { t } = useTranslation();
@@ -58,6 +59,12 @@ export const GeneralProfileFields = () => {
                     triggerText={t("page.hosts.security-settings")}
                 >
                     <SecurityFields />
+                </SettingSection>
+                <SettingSection
+                    value="client-templates"
+                    triggerText={t("page.subscription-templates.host-section")}
+                >
+                    <HostClientTemplates />
                 </SettingSection>
             </Accordion>
         </div>

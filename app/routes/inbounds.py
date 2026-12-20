@@ -7,6 +7,7 @@ from app.db import crud
 from app.db.models import InboundHost as DBInboundHost, Inbound as DBInbound
 from app.dependencies import DBDep, sudo_admin
 from app.models.proxy import Inbound, InboundHost, InboundHostResponse
+from app.routes.subscription_templates import check_xray_template
 
 HOST_NOT_FOUND_ERROR_MSG = "Host not found"
 
@@ -37,6 +38,7 @@ def create_unbound_host(host: InboundHost, db: DBDep):
     """
     Add a host without an inbound
     """
+    check_xray_template(db, host.xray_template_id)
     return crud.add_host(db, None, host)
 
 
@@ -62,6 +64,7 @@ def update_host(id: int, host: InboundHost, db: DBDep):
     if not db_host:
         raise HTTPException(status_code=404, detail=HOST_NOT_FOUND_ERROR_MSG)
 
+    check_xray_template(db, host.xray_template_id)
     return crud.update_host(db, db_host, host)
 
 
@@ -114,4 +117,5 @@ def create_host(id: int, host: InboundHost, db: DBDep):
     if not inbound:
         raise HTTPException(status_code=404, detail="Inbound not found")
 
+    check_xray_template(db, host.xray_template_id)
     return crud.add_host(db, inbound, host)

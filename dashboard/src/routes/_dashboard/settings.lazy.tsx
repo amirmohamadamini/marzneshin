@@ -5,6 +5,7 @@ import { SubscriptionSettingsWidget } from '@marzneshin/modules/settings/subscri
 import { createLazyFileRoute } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { SudoRoute } from '@marzneshin/libs/sudo-routes'
+import { SubscriptionTemplatesWidget } from '@marzneshin/modules/subscription-templates/templates-widget'
 
 export const Settings = () => {
   const { t } = useTranslation()
@@ -17,7 +18,10 @@ export const Settings = () => {
         <SubscriptionSettingsWidget />
         <CertificateWidget />
       </VStack>
-      <CleanupWidget />
+      <VStack className="gap-3">
+        <SubscriptionTemplatesWidget />
+        <CleanupWidget />
+      </VStack>
     </Page>
   )
 }

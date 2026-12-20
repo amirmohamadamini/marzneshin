@@ -431,6 +431,28 @@ class HostChain(Base):
     )
 
 
+class SubscriptionTemplate(Base):
+    __tablename__ = "subscription_templates"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(64), nullable=False, unique=True)
+    format = Column(String(16), nullable=False)
+    content = Column(Text, nullable=False)
+    is_default = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=sqlalchemy.sql.false(),
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+    )
+
+
 class InboundHost(Base):
     __tablename__ = "hosts"
 
@@ -481,6 +503,17 @@ class InboundHost(Base):
     allowinsecure = Column(Boolean, default=False)
     is_disabled = Column(Boolean, default=False)
     weight = Column(Integer, default=1, nullable=False, server_default="1")
+    xray_template_id = Column(
+        Integer,
+        ForeignKey(
+            "subscription_templates.id",
+            name="fk_hosts_xray_template_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+    sing_box_override = Column(JSON())
+    clash_override = Column(JSON())
 
     universal = Column(
         Boolean,

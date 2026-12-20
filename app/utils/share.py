@@ -5,7 +5,6 @@ import random
 import secrets
 from collections import defaultdict
 from datetime import datetime as dt, timedelta
-from importlib import resources
 from typing import Literal, Union, List, Type
 from uuid import UUID
 
@@ -26,12 +25,7 @@ from v2share.data import XMuxSettings as V2XMuxSettings
 from v2share.data import XrayNoise
 from v2share.links import LinksConfig
 
-from app.config.env import (
-    XRAY_SUBSCRIPTION_TEMPLATE,
-    SINGBOX_SUBSCRIPTION_TEMPLATE,
-    CLASH_SUBSCRIPTION_TEMPLATE,
-    SUBSCRIPTION_PAGE_TEMPLATE,
-)
+from app.config.env import SUBSCRIPTION_PAGE_TEMPLATE
 from app.db import GetDB
 from app.db.crud import get_hosts_for_user
 from app.models.proxy import (
@@ -43,6 +37,15 @@ from app.models.proxy import (
 from app.models.settings import SubscriptionSettings
 from app.models.user import UserResponse, UserExpireStrategy
 from app.templates import render_template
+from app.utils.subscription_templates import (
+    CLASH_OVERRIDE_ATTR,
+    SING_BOX_OVERRIDE_ATTR,
+    XRAY_TEMPLATE_ATTR,
+    default_template,
+    make_handler,
+    template_contents,
+    template_format_for,
+)
 from app.utils.keygen import gen_uuid, gen_password, generate_curve25519_pbk
 from app.utils.system import get_public_ip, readable_size
 
@@ -59,16 +62,6 @@ subscription_handlers: dict[str, Type[BaseConfig]] = {
     "clash-meta": ClashMetaConfig,
     "clash": ClashConfig,
     "sing-box": SingBoxConfig,
-}
-
-handlers_templates = {
-    LinksConfig: None,
-    XrayConfig: XRAY_SUBSCRIPTION_TEMPLATE
-    or resources.files("app.templates") / "xray.json",
-    ClashConfig: CLASH_SUBSCRIPTION_TEMPLATE,
-    ClashMetaConfig: CLASH_SUBSCRIPTION_TEMPLATE,
-    SingBoxConfig: SINGBOX_SUBSCRIPTION_TEMPLATE
-    or resources.files("app.templates") / "sing-box.json",
 }
 
 
@@ -96,7 +89,16 @@ def generate_subscription(
     use_placeholder: bool = False,
     placeholder_remark: str = "disabled",
     shuffle: bool = False,
+    draft_template: dict | None = None,
+    host_draft: dict | None = None,
 ) -> str:
+    """Build a subscription body.
+
+    ``draft_template`` (``{"format", "content"}``) and ``host_draft``
+    (``{"host_id", "xray_template_id", "sing_box_override",
+    "clash_override"}``) let the panel preview unsaved edits; they are never
+    passed for real subscription requests.
+    """
     extra_data = UserResponse.model_validate(user).model_dump(
         exclude={"subscription_url", "services", "inbounds"}
     )
@@ -105,30 +107,35 @@ def generate_subscription(
     if config_format not in subscription_handlers.keys():
         raise ValueError(f'Unsupported format "{config_format}"')
 
-    subscription_handler_class = subscription_handlers[config_format]
-    if template_path := handlers_templates[subscription_handler_class]:
-        subscription_handler = subscription_handler_class(
-            template_path=template_path
-        )
-    else:
-        subscription_handler = subscription_handler_class()
+    template_format = template_format_for(config_format)
 
-    if use_placeholder:
-        placeholder_config = V2Data(
-            "vmess",
-            placeholder_remark.format_map(format_variables),
-            "127.0.0.1",
-            80,
-        )
-        configs = [placeholder_config]
+    with GetDB() as db:
+        if template_format is None:
+            subscription_handler = subscription_handlers[config_format]()
+        else:
+            if draft_template and draft_template["format"] == template_format:
+                template = draft_template["content"]
+            else:
+                template = default_template(db, template_format)
+            subscription_handler = make_handler(config_format, template)
 
-    else:
-        configs = generate_user_configs(
-            user.key,
-            user.id,
-            format_variables,
-            chaining_support=subscription_handler.chaining_support,
-        )
+        if use_placeholder:
+            placeholder_config = V2Data(
+                "vmess",
+                placeholder_remark.format_map(format_variables),
+                "127.0.0.1",
+                80,
+            )
+            configs = [placeholder_config]
+        else:
+            configs = generate_user_configs(
+                user.key,
+                user.id,
+                format_variables,
+                chaining_support=subscription_handler.chaining_support,
+                db=db,
+                host_draft=host_draft,
+            )
 
     subscription_handler.add_proxies(configs)
     config = subscription_handler.render(sort=True, shuffle=shuffle)
@@ -238,12 +245,40 @@ def generate_user_configs(
     user_id: int,
     format_variables: dict,
     chaining_support: bool,
+    db=None,
+    host_draft: dict | None = None,
 ) -> Union[List, str]:
     salt = secrets.token_hex(8)
     configs = []
 
-    with GetDB() as db:
-        hosts = get_hosts_for_user(db, user_id)
+    if db is None:
+        with GetDB() as session:
+            return generate_user_configs(
+                key,
+                user_id,
+                format_variables,
+                chaining_support,
+                db=session,
+                host_draft=host_draft,
+            )
+
+    hosts = get_hosts_for_user(db, user_id)
+    choices = {h.id: host_choices(h) for h in hosts}
+    for h in hosts:
+        for c in h.chain:
+            choices.setdefault(c.chained_host_id, host_choices(c.chained_host))
+    if host_draft and host_draft.get("host_id") in choices:
+        choices[host_draft["host_id"]] = {
+            k: host_draft.get(k)
+            for k in (
+                "xray_template_id",
+                "sing_box_override",
+                "clash_override",
+            )
+        }
+    xray_templates = template_contents(
+        db, (c["xray_template_id"] for c in choices.values())
+    )
 
     for host in hosts:
         chained_hosts = [c.chained_host for c in host.chain]
@@ -256,9 +291,35 @@ def generate_user_configs(
         data = create_config(
             host, key, format_variables, salt, user_id, chained_hosts
         )
+        attach_host_choices(
+            data, [host, *chained_hosts], choices, xray_templates
+        )
         configs.append(data)
 
     return configs
+
+
+def host_choices(host) -> dict:
+    return {
+        "xray_template_id": host.xray_template_id,
+        "sing_box_override": host.sing_box_override,
+        "clash_override": host.clash_override,
+    }
+
+
+def attach_host_choices(data, hosts, choices, xray_templates):
+    """Carry each host's template choice on its V2Data, down the chain."""
+    for host in hosts:
+        if data is None:
+            break
+        choice = choices.get(host.id, {})
+        if (tid := choice.get("xray_template_id")) in xray_templates:
+            setattr(data, XRAY_TEMPLATE_ATTR, xray_templates[tid])
+        if choice.get("sing_box_override"):
+            setattr(data, SING_BOX_OVERRIDE_ATTR, choice["sing_box_override"])
+        if choice.get("clash_override"):
+            setattr(data, CLASH_OVERRIDE_ATTR, choice["clash_override"])
+        data = data.next
 
 
 def create_config(

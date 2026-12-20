@@ -3,6 +3,7 @@ import { HostSchema, TlsSchema } from "@marzneshin/modules/hosts";
 import { SplitHttpSettingsSchema } from "./split-http-settings.schema";
 import { MuxSettingsSchema } from "./mux-settings.schema";
 import i18n from "i18next";
+import { ClientOverrideSchema } from "@marzneshin/modules/subscription-templates/host-client-templates";
 
 const numberInterval = (v: string | null | undefined) => {
     return v ? /^[\d-]{1,32}$/.test(v) : false;
@@ -101,6 +102,9 @@ export const GeneralSchema = HostSchema.merge(TlsSchema).extend({
     security: z
         .enum(["inbound_default", "none", "tls"])
         .default("inbound_default"),
+    xray_template_id: z.number().int().nullable().optional().default(null),
+    sing_box_override: ClientOverrideSchema,
+    clash_override: ClientOverrideSchema,
 });
 
 export type GeneralSchemaType = z.infer<typeof GeneralSchema>;
