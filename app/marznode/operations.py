@@ -92,6 +92,7 @@ async def add_node(db_node, certificate):
             certificate.key,
             certificate.certificate,
             usage_coefficient=db_node.usage_coefficient,
+            proxy_url=db_node.proxy_url,
         )
     marznode.nodes[db_node.id] = node
 
