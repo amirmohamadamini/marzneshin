@@ -7,6 +7,23 @@ from pathlib import Path
 
 LABEL = "com.docker.compose."
 TARGET = "/var/lib/marzneshin"
+VERBS = {
+    "config",
+    "exec",
+    "info",
+    "inspect",
+    "ls",
+    "ps",
+    "pull",
+    "rm",
+    "run",
+    "save",
+    "stop",
+    "tag",
+    "up",
+    "update",
+    "version",
+}
 
 
 def docker(*args, content=None, timeout=60):
@@ -21,9 +38,10 @@ def docker(*args, content=None, timeout=60):
         ).stdout
     except (OSError, subprocess.SubprocessError):
         # Name only the subcommand: arguments and output can hold settings.
+        verbs = [a for a in args if a in VERBS]
         command = " ".join(
-            args[:2] if args[0] in ("compose", "image") else args[:1]
-        )
+            (["compose"] if args[0] == "compose" else []) + verbs[:1]
+        ) or str(args[0])
         raise RuntimeError(
             f"The command 'docker {command}' failed. Check that Docker is "
             "running and the panel's Compose files are valid."

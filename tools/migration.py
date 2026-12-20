@@ -448,9 +448,8 @@ def migrate():
         cli.apply(folder)
     except BaseException as error:
         print(
-            "\nThe switch failed:",
-            describe(error),
-            "\nRestoring the previous panel automatically…",
+            f"\nThe switch failed: {describe(error)}\n"
+            "Restoring the previous panel automatically…",
             flush=True,
         )
         rollback()
