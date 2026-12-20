@@ -536,7 +536,10 @@
       "xray-template": "Xray template",
       "panel-default": "Panel default",
       "save-host-first": "Save the host first to see what each client receives.",
-      "host-section": "Client templates"
+      "host-section": "Client templates",
+      "loading": "Loading the template…",
+      "load-failed": "Could not load the template. Check the connection and try again.",
+      "retry": "Try again"
     }
   },
   "events": {

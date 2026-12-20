@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { type LintIssue, type LintResult } from "./api";
 
-/** Run a lint check shortly after the input stops changing. */
+/**
+ * Run a lint check shortly after the input stops changing. `passed` is true
+ * only when the newest input itself was checked and found valid.
+ */
 export const useDebouncedLint = <T,>(
     input: T,
     check: (input: T) => Promise<LintResult>,
@@ -11,11 +14,14 @@ export const useDebouncedLint = <T,>(
     const [issues, setIssues] = useState<LintIssue[]>([]);
     const [valid, setValid] = useState(true);
     const [checking, setChecking] = useState(false);
+    const [checked, setChecked] = useState<string | null>(null);
+    const current = JSON.stringify(input);
 
     useEffect(() => {
         if (!enabled) {
             setIssues([]);
             setValid(true);
+            setChecked(null);
             return;
         }
         let cancelled = false;
@@ -26,6 +32,7 @@ export const useDebouncedLint = <T,>(
                     if (cancelled) return;
                     setIssues(result.issues);
                     setValid(result.valid);
+                    setChecked(current);
                 })
                 .catch(() => undefined)
                 .finally(() => !cancelled && setChecking(false));
@@ -35,7 +42,8 @@ export const useDebouncedLint = <T,>(
             clearTimeout(timer);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [JSON.stringify(input), enabled]);
+    }, [current, enabled]);
 
-    return { issues, valid, checking };
+    const passed = enabled && !checking && valid && checked === current;
+    return { issues, valid, checking, passed };
 };
