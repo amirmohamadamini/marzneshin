@@ -155,6 +155,10 @@
       "usage_coefficient": "معامل الاستهلاك",
       "connection_backend": "خلفية الاتصال",
       "connection_backend_desc": "تُستخدم للاتصال عن بُعد",
+      "proxy_url": "بروكسي (اختياري)",
+      "proxy_url_desc": "بروكسي SOCKS5 أو SOCKS4 أو HTTP تستخدمه اللوحة للوصول إلى هذه العقدة، مثل socks5://user:pass@1.2.3.4:1080. اتركه فارغًا للاتصال المباشر.",
+      "proxy_url_grpcio": "يتطلب البروكسي خلفية الاتصال grpclib",
+      "proxy_url_invalid": "استخدم socks5:// أو socks4:// أو http:// مع المضيف والمنفذ",
       "certificate-alert": {
         "title": "تكوين شهادة العقد",
         "desc": "إذا كنت تهدف إلى تكوين شهادة العقد، تحقق من صفحة الإعدادات.",

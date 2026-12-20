@@ -123,6 +123,10 @@
       "usage_coefficient": "使用系数",
       "connection_backend": "连接后端",
       "connection_backend_desc": "用于远程连接",
+      "proxy_url": "代理（可选）",
+      "proxy_url_desc": "面板连接此节点时使用的 SOCKS5、SOCKS4 或 HTTP 代理，例如 socks5://user:pass@1.2.3.4:1080。留空则直接连接。",
+      "proxy_url_grpcio": "代理需要 grpclib 连接后端",
+      "proxy_url_invalid": "请使用带主机和端口的 socks5://、socks4:// 或 http://",
       "certificate-alert": {
         "title": "配置节点证书",
         "desc": "如果您希望配置节点证书，请查看设置页面。",

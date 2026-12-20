@@ -298,6 +298,10 @@
       "usage_coefficient": "Usage Coefficient",
       "connection_backend": "Connection Backend",
       "connection_backend_desc": "Used for the remote connection",
+      "proxy_url": "Proxy (optional)",
+      "proxy_url_desc": "SOCKS5, SOCKS4 or HTTP proxy the panel uses to reach this node, e.g. socks5://user:pass@1.2.3.4:1080. Leave empty to connect directly.",
+      "proxy_url_grpcio": "A proxy needs the grpclib connection backend",
+      "proxy_url_invalid": "Use socks5://, socks4:// or http:// with a host and a port",
       "certificate-alert": {
         "title": "Nodes Certificate Configuration",
         "desc": "If you aim to configure your nodes certificate, checkout settings page.",

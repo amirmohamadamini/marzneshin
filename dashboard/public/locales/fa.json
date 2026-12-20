@@ -286,6 +286,10 @@
       "usage_coefficient": "ضریب مصرف",
       "connection_backend": "بکند اتصال",
       "connection_backend_desc": "نوع اتصال را مشخص می‌کند",
+      "proxy_url": "پروکسی (اختیاری)",
+      "proxy_url_desc": "پروکسی SOCKS5، SOCKS4 یا HTTP که پنل برای اتصال به این نود از آن استفاده می‌کند، مثلاً socks5://user:pass@1.2.3.4:1080. برای اتصال مستقیم خالی بگذارید.",
+      "proxy_url_grpcio": "پروکسی فقط با بکند اتصال grpclib کار می‌کند",
+      "proxy_url_invalid": "از socks5://، socks4:// یا http:// همراه با میزبان و پورت استفاده کنید",
       "certificate-alert": {
         "title": "کانفیگ سرتیفیکت نود",
         "desc": "اگر قصد برداشت سرتیفیکت نود را دارید، صفحه تنظیمات را بررسی کنید",
