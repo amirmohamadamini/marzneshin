@@ -1,0 +1,518 @@
+"""Panel-managed subscription templates and per-host client overrides."""
+
+import asyncio
+import base64
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+import yaml
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from fastapi_pagination import add_pagination
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import Session
+
+from app.db.models import Admin, InboundHost, SubscriptionTemplate, User
+from app.dependencies import get_db
+from app.models.proxy import InboundHostSecurity
+from app.models.subscription_template import TemplateFormat
+from app.routes import api_router
+from app.utils import auth, share
+from app.utils.subscription_templates import (
+    builtin_template,
+    lint_override,
+    lint_template,
+    merge_override,
+)
+
+MIGRATIONS = str(Path(__file__).resolve().parents[1] / "app/db/migrations")
+
+
+def alembic_config(engine):
+    config = Config(attributes={"connection": engine})
+    config.set_main_option("script_location", MIGRATIONS)
+    return config
+
+
+@pytest.fixture(scope="module")
+def engine(tmp_path_factory):
+    path = tmp_path_factory.mktemp("templates") / "panel.sqlite3"
+    engine = create_engine(f"sqlite:///{path}")
+    command.upgrade(alembic_config(engine), "head")
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Admin(id=1, username="root", is_sudo=True),
+                Admin(id=2, username="limited"),
+                User(id=1, username="alice", key="a" * 32, admin_id=2),
+                InboundHost(
+                    id=1,
+                    remark="first",
+                    address="one.example.com",
+                    host_protocol="vmess",
+                    host_network="ws",
+                    port=443,
+                    path="/ws",
+                    security=InboundHostSecurity.tls,
+                    universal=True,
+                    weight=1,
+                ),
+                InboundHost(
+                    id=2,
+                    remark="second",
+                    address="two.example.com",
+                    host_protocol="vmess",
+                    host_network="ws",
+                    port=8443,
+                    path="/ws",
+                    security=InboundHostSecurity.tls,
+                    universal=True,
+                    weight=2,
+                ),
+            ]
+        )
+        db.commit()
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def use_engine(engine, monkeypatch):
+    @contextmanager
+    def get_db():
+        with Session(engine) as db:
+            yield db
+
+    monkeypatch.setattr(share, "GetDB", get_db)
+    yield engine
+    with Session(engine) as db:
+        db.query(InboundHost).update(
+            {
+                InboundHost.xray_template_id: None,
+                InboundHost.sing_box_override: None,
+                InboundHost.clash_override: None,
+            }
+        )
+        db.query(SubscriptionTemplate).delete()
+        db.commit()
+
+
+@pytest.fixture
+def call(use_engine, monkeypatch):
+    app = FastAPI()
+    app.include_router(api_router)
+    add_pagination(app)
+
+    def session():
+        with Session(use_engine, autoflush=False) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = session
+    monkeypatch.setattr(auth, "get_secret_key", lambda: "templates-fixture")
+
+    def request(actor, path, method="GET", body=None):
+        headers = [(b"content-type", b"application/json")]
+        if actor:
+            token = auth.create_admin_token(actor, is_sudo=actor == "root")
+            headers.append((b"authorization", f"Bearer {token}".encode()))
+        messages = []
+        route, _, query = path.partition("?")
+
+        async def receive():
+            return {"type": "http.request", "body": json.dumps(body).encode()}
+
+        async def send(message):
+            messages.append(message)
+
+        asyncio.run(
+            app(
+                {
+                    "type": "http",
+                    "method": method,
+                    "path": f"/api/{route}",
+                    "query_string": query.encode(),
+                    "headers": headers,
+                    "scheme": "http",
+                    "server": ("test", 80),
+                },
+                receive,
+                send,
+            )
+        )
+        return messages[0]["status"], json.loads(messages[1]["body"])
+
+    return request
+
+
+def user(engine):
+    db = Session(engine)
+    return db, db.query(User).filter(User.username == "alice").one()
+
+
+XRAY_ALT = json.dumps(
+    {"log": {"loglevel": "debug"}, "outbounds": [{"protocol": "freedom"}]}
+)
+
+
+# ------------------------------------------------------------- migration
+
+
+def test_migration_round_trip(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'm.sqlite3'}")
+    config = alembic_config(engine)
+    command.upgrade(config, "head")
+    cols = {c["name"] for c in inspect(engine).get_columns("hosts")}
+    assert {"xray_template_id", "sing_box_override", "clash_override"} <= cols
+    command.downgrade(config, "61b7ca2de5f4")
+    insp = inspect(engine)
+    assert "subscription_templates" not in insp.get_table_names()
+    assert "xray_template_id" not in {
+        c["name"] for c in insp.get_columns("hosts")
+    }
+    command.upgrade(config, "head")
+    engine.dispose()
+
+
+# --------------------------------------------------------------- linting
+
+
+@pytest.mark.parametrize("fmt", list(TemplateFormat))
+def test_builtin_templates_pass_lint(fmt):
+    result = lint_template(fmt, builtin_template(fmt)[1])
+    assert result.valid, result.issues
+
+
+def test_json_syntax_error_has_position():
+    result = lint_template(TemplateFormat.xray, '{\n  "outbounds": [,]\n}')
+    assert not result.valid
+    assert result.issues[0].line == 2
+    assert "JSON syntax error" in result.issues[0].message
+
+
+def test_structure_errors():
+    assert not lint_template(TemplateFormat.xray, '{"outbounds": {}}').valid
+    assert not lint_template(TemplateFormat.xray, "[]").valid
+    sing = lint_template(
+        TemplateFormat.sing_box, '{"outbounds": [{"type": "direct"}]}'
+    )
+    assert not sing.valid and sing.issues[0].path == "outbounds[0].tag"
+    assert not lint_template(TemplateFormat.clash, "mode: rule\n").valid
+
+
+def test_yaml_anchors_rejected():
+    content = "a: &x [1]\nb: *x\nproxy-groups:\n- name: g\n  type: select\n"
+    result = lint_template(TemplateFormat.clash, content)
+    assert not result.valid
+    assert "anchors" in result.issues[0].message
+
+
+def test_yaml_syntax_error_has_line():
+    result = lint_template(TemplateFormat.clash, "a: [1\nb: 2\n")
+    assert not result.valid and result.issues[0].line
+
+
+def test_size_cap():
+    big = '{"outbounds": [], "x": "' + "a" * 70000 + '"}'
+    assert not lint_template(TemplateFormat.xray, big).valid
+
+
+def test_override_locked_keys():
+    result = lint_override(
+        TemplateFormat.sing_box, {"tag": "x", "uuid": "y", "udp": True}
+    )
+    assert not result.valid
+    assert {i.path for i in result.issues} == {"tag", "uuid"}
+    assert lint_override(TemplateFormat.clash, {"udp": False}).valid
+    assert not lint_override(TemplateFormat.clash, [1]).valid
+
+
+def test_merge_override():
+    base = {"a": 1, "tls": {"enabled": True, "server_name": "x"}, "b": 2}
+    merged = merge_override(
+        base, {"tls": {"server_name": "y"}, "b": None, "c": [1]}
+    )
+    assert merged == {
+        "a": 1,
+        "tls": {"enabled": True, "server_name": "y"},
+        "c": [1],
+    }
+    assert base["tls"]["server_name"] == "x"
+
+
+# -------------------------------------------------------------- rendering
+
+
+def test_fallback_to_bundled(use_engine):
+    db, alice = user(use_engine)
+    out = json.loads(share.generate_subscription(alice, "xray"))
+    bundled = json.loads(builtin_template(TemplateFormat.xray)[1])
+    assert [c["remarks"] for c in out] == ["first", "second"]
+    assert out[0]["routing"] == bundled["routing"]
+    db.close()
+
+
+def test_panel_default_and_host_template(use_engine):
+    with Session(use_engine) as db:
+        default = SubscriptionTemplate(
+            name="d", format="xray", content=XRAY_ALT, is_default=True
+        )
+        own = SubscriptionTemplate(
+            name="own",
+            format="xray",
+            content=json.dumps({"outbounds": [], "dns": {"tag": "own"}}),
+        )
+        db.add_all([default, own])
+        db.commit()
+        db.get(InboundHost, 2).xray_template_id = own.id
+        db.commit()
+    db, alice = user(use_engine)
+    first, second = json.loads(share.generate_subscription(alice, "xray"))
+    assert first["log"] == {"loglevel": "debug"}
+    assert first["outbounds"][-1] == {"protocol": "freedom"}
+    assert second["dns"] == {"tag": "own"} and "log" not in second
+    db.close()
+
+
+def test_sing_box_and_clash_overrides(use_engine):
+    with Session(use_engine) as db:
+        db.get(InboundHost, 1).sing_box_override = {
+            "tcp_fast_open": True,
+            "tag": "hijack",
+        }
+        db.get(InboundHost, 1).clash_override = {"udp": False}
+        db.commit()
+    db, alice = user(use_engine)
+    sing = json.loads(share.generate_subscription(alice, "sing-box"))
+    outs = {o["tag"]: o for o in sing["outbounds"]}
+    assert outs["first"]["tcp_fast_open"] is True
+    assert "hijack" not in outs  # locked keys are ignored even if stored
+    assert "tcp_fast_open" not in outs["second"]
+    assert "first" in outs["proxy"]["outbounds"]
+    clash = yaml.safe_load(share.generate_subscription(alice, "clash-meta"))
+    nodes = {p["name"]: p for p in clash["proxies"]}
+    assert nodes["first"]["udp"] is False and nodes["second"]["udp"] is True
+    db.close()
+
+
+def test_draft_preview_does_not_touch_saved(use_engine):
+    db, alice = user(use_engine)
+    out = json.loads(
+        share.generate_subscription(
+            alice,
+            "xray",
+            draft_template={"format": "xray", "content": XRAY_ALT},
+            host_draft={"host_id": 2, "xray_template_id": None},
+        )
+    )
+    assert out[0]["log"] == {"loglevel": "debug"}
+    db.close()
+    with Session(use_engine) as db:
+        assert db.query(SubscriptionTemplate).count() == 0
+
+
+# --------------------------------------------------------------------- API
+
+
+@pytest.mark.parametrize(
+    "path, method, body",
+    [
+        ("subscription-templates", "GET", None),
+        (
+            "subscription-templates",
+            "POST",
+            {"name": "x", "format": "xray", "content": XRAY_ALT},
+        ),
+        ("subscription-templates/builtin/xray", "GET", None),
+        (
+            "subscription-templates/preview",
+            "POST",
+            {"username": "alice", "client": "xray"},
+        ),
+        ("subscription-templates/hosts/1/generated", "GET", None),
+    ],
+)
+def test_sudo_only(call, path, method, body):
+    assert call(None, path, method, body)[0] == 401
+    assert call("limited", path, method, body)[0] == 403
+
+
+def test_crud_default_and_delete(call, use_engine):
+    status, a = call(
+        "root",
+        "subscription-templates",
+        "POST",
+        {
+            "name": "a",
+            "format": "xray",
+            "content": XRAY_ALT,
+            "is_default": True,
+        },
+    )
+    assert status == 200 and a["is_default"]
+    status, b = call(
+        "root",
+        "subscription-templates",
+        "POST",
+        {
+            "name": "b",
+            "format": "xray",
+            "content": XRAY_ALT,
+            "is_default": True,
+        },
+    )
+    assert status == 200
+    assert (
+        call("root", f"subscription-templates/{a['id']}")[1]["is_default"]
+        is False
+    )
+    assert (
+        call(
+            "root",
+            "subscription-templates",
+            "POST",
+            {"name": "b", "format": "xray", "content": XRAY_ALT},
+        )[0]
+        == 409
+    )
+    status, err = call(
+        "root",
+        f"subscription-templates/{b['id']}",
+        "PUT",
+        {"content": "{bad"},
+    )
+    assert status == 422 and not err["detail"]["valid"]
+
+    with Session(use_engine) as db:
+        db.get(InboundHost, 1).xray_template_id = b["id"]
+        db.commit()
+    assert call("root", f"subscription-templates/{b['id']}")[1][
+        "host_ids"
+    ] == [1]
+    assert (
+        call("root", f"subscription-templates/{b['id']}", "DELETE")[0] == 200
+    )
+    with Session(use_engine) as db:
+        assert db.get(InboundHost, 1).xray_template_id is None
+
+
+def test_lint_endpoint(call):
+    status, result = call(
+        "root",
+        "subscription-templates/lint",
+        "POST",
+        {"format": "sing-box", "content": "{"},
+    )
+    assert status == 200 and not result["valid"]
+    assert result["issues"][0]["line"] == 1
+
+
+def test_preview_matches_rules_and_formats(call):
+    status, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "client": "base64-links"},
+    )
+    assert status == 200 and out["media_type"] == "text/plain"
+    assert base64.b64decode(out["body"]).decode().startswith("vmess://")
+    assert "subscription-userinfo" in out["headers"]
+
+    status, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "user_agent": "SFA/1.9"},
+    )
+    assert status == 200 and out["client"] == "sing-box"
+    assert out["matched_rule"]
+
+    status, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "user_agent": "NoSuchClient"},
+    )
+    # The default rules end with a catch-all.
+    assert status == 200 and out["client"] == "base64-links"
+    assert out["matched_rule"] == ".*"
+
+
+def test_preview_with_host_draft(call):
+    status, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {
+            "username": "alice",
+            "client": "sing-box",
+            "host": {
+                "host_id": 2,
+                "sing_box_override": {"udp_fragment": True},
+            },
+        },
+    )
+    assert status == 200
+    outs = {o["tag"]: o for o in json.loads(out["body"])["outbounds"]}
+    assert outs["second"]["udp_fragment"] is True
+
+    status, _ = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {
+            "username": "alice",
+            "client": "sing-box",
+            "host": {"host_id": 2, "sing_box_override": {"password": "x"}},
+        },
+    )
+    assert status == 422
+
+
+def test_host_generated(call):
+    status, out = call(
+        "root", "subscription-templates/hosts/1/generated?username=alice"
+    )
+    assert status == 200
+    assert out["sing_box"]["tag"] == "first"
+    assert out["clash"]["name"] == "first"
+    assert json.loads(out["xray"])[0]["tag"] == "first"
+
+
+def test_host_rejects_bad_override_and_template(call):
+    host = {
+        "remark": "h",
+        "address": "h.example.com",
+        "protocol": "vmess",
+        "network": "ws",
+        "port": 443,
+    }
+    assert (
+        call(
+            "root",
+            "inbounds/hosts",
+            "POST",
+            {**host, "clash_override": {"name": "x"}},
+        )[0]
+        == 422
+    )
+    assert (
+        call(
+            "root",
+            "inbounds/hosts",
+            "POST",
+            {**host, "xray_template_id": 999},
+        )[0]
+        == 422
+    )
+    status, created = call(
+        "root",
+        "inbounds/hosts",
+        "POST",
+        {**host, "sing_box_override": {"tcp_fast_open": True}},
+    )
+    assert status == 200
+    assert created["sing_box_override"] == {"tcp_fast_open": True}
+    assert call("root", f"inbounds/hosts/{created['id']}", "DELETE")[0] == 200
