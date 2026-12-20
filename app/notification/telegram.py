@@ -1,21 +1,62 @@
 import logging
+from urllib.parse import urlsplit
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
 
-from app.config import TELEGRAM_PROXY_URL
 from app.config.env import (
+    TELEGRAM_API_BASE_URL,
     TELEGRAM_API_TOKEN,
     TELEGRAM_ADMIN_ID,
     TELEGRAM_LOGGER_CHANNEL_ID,
+    TELEGRAM_PROXY_URL,
 )
 from app.models.notification import Notification
 from app.notification.helper import create_text
+from app.utils.proxy import mask_proxy_url, scrub, validate_proxy_url
 
 logger = logging.getLogger(__name__)
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def validate_api_base_url(url: str) -> str:
+    """Return a Bot API base URL without a trailing slash or raise."""
+    url = url.strip().rstrip("/")
+    parsed = urlsplit(url)
+    if not parsed.hostname:
+        raise ValueError("Telegram API base URL must include a host")
+    if parsed.query or parsed.fragment or parsed.username:
+        raise ValueError(
+            "Telegram API base URL must not have a query or credentials"
+        )
+    if parsed.scheme == "https":
+        return url
+    if parsed.scheme == "http" and parsed.hostname in LOCAL_HOSTS:
+        return url
+    raise ValueError(
+        "Telegram API base URL must use https (http only for localhost)"
+    )
+
+
+def create_session(
+    proxy_url: str = "", api_base_url: str = ""
+) -> AiohttpSession | None:
+    """Build the bot HTTP session, or None to use aiogram's defaults."""
+    if not (proxy_url or api_base_url):
+        return None
+    kwargs = {}
+    if proxy_url:
+        kwargs["proxy"] = validate_proxy_url(proxy_url)
+    if api_base_url:
+        kwargs["api"] = TelegramAPIServer.from_base(
+            validate_api_base_url(api_base_url)
+        )
+    return AiohttpSession(**kwargs)
 
 
 class BotManager:
@@ -24,10 +65,13 @@ class BotManager:
     @classmethod
     async def get_instance(cls):
         if cls._instance is None and TELEGRAM_API_TOKEN:
-            if TELEGRAM_PROXY_URL:
-                session = AiohttpSession(proxy=TELEGRAM_PROXY_URL)
-            else:
-                session = None
+            try:
+                session = create_session(
+                    TELEGRAM_PROXY_URL, TELEGRAM_API_BASE_URL
+                )
+            except ValueError as exc:
+                logger.error("Telegram notifications are off: %s", exc)
+                return None
 
             cls._instance = Bot(
                 token=TELEGRAM_API_TOKEN,
@@ -36,8 +80,20 @@ class BotManager:
             )
             try:
                 await cls._instance.get_me()
-            except:
+            except TelegramUnauthorizedError:
                 logger.error("Telegram API token is not valid.")
+            except Exception as exc:
+                logger.error(
+                    "Cannot reach the Telegram API%s: %s",
+                    (
+                        f" through proxy {mask_proxy_url(TELEGRAM_PROXY_URL)}"
+                        if TELEGRAM_PROXY_URL
+                        else ""
+                    ),
+                    scrub(
+                        str(exc) or type(exc).__name__, TELEGRAM_PROXY_URL
+                    ).replace(TELEGRAM_API_TOKEN, "***"),
+                )
         return cls._instance
 
 

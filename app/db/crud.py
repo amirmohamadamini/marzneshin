@@ -40,6 +40,7 @@ from app.models.system import (
     UserOverviewTraffic,
     UsersStats,
 )
+from app.utils.proxy import mask_proxy_url
 from app.models.user import (
     UserCreate,
     UserDataUsageResetStrategy,
@@ -1115,6 +1116,7 @@ def create_node(db: Session, node: NodeCreate):
         address=node.address,
         port=node.port,
         connection_backend=node.connection_backend,
+        proxy_url=node.proxy_url,
     )
 
     db.add(dbnode)
@@ -1151,6 +1153,12 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
 
     if modify.connection_backend:
         dbnode.connection_backend = modify.connection_backend
+
+    # The dashboard sends back the masked URL when the proxy is unchanged.
+    if "proxy_url" in modify.model_fields_set and modify.proxy_url != (
+        mask_proxy_url(dbnode.proxy_url)
+    ):
+        dbnode.proxy_url = modify.proxy_url
 
     db.commit()
     db.refresh(dbnode)

@@ -126,6 +126,10 @@
       "usage_coefficient": "rêjey bekarhênan",
       "connection_backend": "peywendî backend",
       "connection_backend_desc": "eme bo peywendîyekanî tls le dûrewe bekardêt",
+      "proxy_url": "proxy (ixtiyarî)",
+      "proxy_url_desc": "proxy SOCKS5, SOCKS4 yan HTTP bo peywendî be em node, bo nimûne socks5://user:pass@proxy-host:1080. betał bihêłe bo peywendî rastewexo.",
+      "proxy_url_grpcio": "proxy pêwîstî be backendî grpclib heye",
+      "proxy_url_invalid": "socks5://, socks4:// yan http:// legeł host û port bekarbênê",
       "certificate-alert": {
         "title": "rêkixstnî birrwanamey girêkan",
         "desc": "eger amanict eweye birrwanamey girêkant rêkbxeyt, laperrey rêkixstnekanî pişkinîn bike.",

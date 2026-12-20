@@ -169,6 +169,12 @@ Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py`
 
 Admins edit Xray, sing-box and Clash templates under Settings, and per-host choices in the host dialog. `app/utils/subscription_templates.py` resolves each format in this order: the host choice, the panel default, the `.env` file, then the bundled file. Templates are parsed as JSON or YAML data and never rendered with Jinja. Xray hosts pick a whole template, because each host gets its own Xray config. sing-box and Clash return one document for all hosts, so a host gets a JSON override merged into its own outbound. Keys that carry credentials or that selectors reference cannot be overridden. All template routes are sudo-only. Extend `tests/test_subscription_templates.py` when changing lint rules, lookup order or overrides.
 
+## Outbound proxies
+
+`app/utils/proxy.py` validates and masks proxy URLs for both the Telegram notifier and node connections. Accept only schemes that `python-socks` can open (`socks5`, `socks4`, `http`). Never log or return a proxy password. Use `mask_proxy_url` for display and `scrub` for error text.
+
+Node proxies are supported only on `grpclib`. `ProxiedChannel` in `app/marznode/grpclib.py` opens a socket through the proxy and starts TLS on it with the node's host name, so certificate checks behave as on a direct connection. Run `python -m pytest tests/test_proxy.py tests/test_node_proxy.py` after changing either path. The node test drives a real SOCKS5 hop with mutual TLS.
+
 ## Security checks
 
 The Security checks workflow runs on pull requests to master, pushes to master and weekly. CodeQL analyzes Python and JavaScript/TypeScript separately. Both jobs use advanced setup without a repository variable. Forks must support code scanning. Review analysis results under Security before approving changes.

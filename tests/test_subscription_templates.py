@@ -166,7 +166,7 @@ def test_migration_round_trip(tmp_path):
     command.upgrade(config, "head")
     cols = {c["name"] for c in inspect(engine).get_columns("hosts")}
     assert {"xray_template_id", "sing_box_override", "clash_override"} <= cols
-    command.downgrade(config, "61b7ca2de5f4")
+    command.downgrade(config, "162f0baf374f")
     insp = inspect(engine)
     assert "subscription_templates" not in insp.get_table_names()
     assert "xray_template_id" not in {
