@@ -67,6 +67,11 @@ class Node(BaseModel):
     )
     model_config = ConfigDict(from_attributes=True)
 
+    # Every response embedding a node (nodes, inbounds) hides the password.
+    @field_serializer("proxy_url")
+    def hide_proxy_password(self, value: str | None) -> str | None:
+        return mask_proxy_url(value)
+
 
 def check_proxy_url(value: str | None) -> str | None:
     if value is None or not value.strip():
@@ -128,10 +133,6 @@ class NodeResponse(Node):
     model_config = ConfigDict(from_attributes=True)
     inbound_ids: list[int] | None = None
     backends: list[Backend]
-
-    @field_serializer("proxy_url")
-    def hide_proxy_password(self, value: str | None) -> str | None:
-        return mask_proxy_url(value)
 
 
 class NodeUsageResponse(BaseModel):

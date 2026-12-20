@@ -54,6 +54,14 @@ def test_response_masks_password():
     assert "s3cret" not in response.model_dump_json()
 
 
+def test_inbound_responses_mask_node_password():
+    from app.models.proxy import Inbound
+
+    field = Inbound.model_fields["node"].annotation
+    node = field(id=1, name="n", address="a", proxy_url=PROXY)
+    assert node.model_dump(mode="json")["proxy_url"] == MASKED
+
+
 def stored_node(proxy_url=PROXY):
     return SimpleNamespace(
         proxy_url=proxy_url,
