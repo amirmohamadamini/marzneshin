@@ -167,6 +167,12 @@ Use **All statuses** with one specific admin to include active accounts. Leave t
 
 Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py` with Docker and PyMySQL to exercise races on a temporary MariaDB instance. This test provisions its own database.
 
+## Outbound proxies
+
+`app/utils/proxy.py` validates and masks proxy URLs for both the Telegram notifier and node connections. Accept only schemes that `python-socks` can open (`socks5`, `socks4`, `http`). Never log or return a proxy password. Use `mask_proxy_url` for display and `scrub` for error text.
+
+Node proxies are supported only on `grpclib`. `ProxiedChannel` in `app/marznode/grpclib.py` opens a socket through the proxy and starts TLS on it with the node's host name, so certificate checks behave as on a direct connection. Run `python -m pytest tests/test_proxy.py tests/test_node_proxy.py` after changing either path. The node test drives a real SOCKS5 hop with mutual TLS.
+
 ## Security checks
 
 The Security checks workflow runs on pull requests to master, pushes to master and weekly. CodeQL analyzes Python and JavaScript/TypeScript separately. Both jobs use advanced setup without a repository variable. Forks must support code scanning. Review analysis results under Security before approving changes.

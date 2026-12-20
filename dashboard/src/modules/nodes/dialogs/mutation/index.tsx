@@ -45,6 +45,7 @@ export const MutationDialog: FC<MutationDialogProps<NodeType>> = ({
         port: 62050,
         usage_coefficient: 1,
         connection_backend: "grpclib",
+        proxy_url: "",
     }), []);
 
     const { onOpenChange, open, form, handleSubmit } = useMutationDialog({
@@ -151,6 +152,28 @@ export const MutationDialog: FC<MutationDialogProps<NodeType>> = ({
                                 )}
                             />
                         </HStack>
+                        <FormField
+                            control={form.control}
+                            name="proxy_url"
+                            render={({ field }) => (
+                                <FormItem className="w-full">
+                                    <FormLabel>{t("page.nodes.proxy_url")}</FormLabel>
+                                    <FormControl>
+                                        <Input
+                                            {...field}
+                                            value={field.value ?? ""}
+                                            placeholder="socks5://user:pass@proxy-host:1080"
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                        />
+                                    </FormControl>
+                                    <FormDescription>
+                                        {t("page.nodes.proxy_url_desc")}
+                                    </FormDescription>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
                         <Button
                             className="mt-3 w-full font-semibold"
                             type="submit"

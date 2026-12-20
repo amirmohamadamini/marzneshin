@@ -2,7 +2,9 @@
 
 - Restore user listing, status filters and ownership lookup. Export subscription links and configurations from the CLI. Output files are private and existing files are preserved.
 - Standard upstream migrations now install the fork management command and remember the publishing repository for updates. Rollback restores the original command. See the [migration guide](docs/migration.md#management-command-and-future-updates).
-- No schema change from v0.8.2. Back up the current database before updating.
+- Reach a node through an optional SOCKS5, SOCKS4 or HTTP proxy set in its node settings. See [node proxies](docs/migration.md#node-proxies).
+- Send Telegram notifications through a Bot API relay or self-hosted server with `TELEGRAM_API_BASE_URL`. `TELEGRAM_PROXY_URL` is now validated and its errors name the real cause.
+- Revision `162f0baf374f` adds the optional node proxy column. Back up the current database before updating.
 
 # v0.8.2
 
