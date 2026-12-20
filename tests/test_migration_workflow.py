@@ -52,6 +52,7 @@ class Workflow(unittest.TestCase):
         )
         self.startPatch(patch.object(m.compose, "config", return_value={}))
         self.startPatch(patch.object(m, "stop"))
+        self.pull = self.startPatch(patch.object(m, "pull"))
         self.startPatch(patch.object(m.compose, "check_shared"))
         self.dc = self.startPatch(patch.object(m, "dc"))
         self.ready = self.startPatch(patch.object(m, "ready"))

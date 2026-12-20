@@ -48,10 +48,16 @@ def plan(file, project, data):
     if archive:
         name = archive[1] + "/marzneshin"
     else:
-        with urlopen(
-            "https://api.github.com/repositories/1493312758", timeout=15
-        ) as result:
-            name = json.load(result)["full_name"]
+        try:
+            with urlopen(
+                "https://api.github.com/repositories/1493312758", timeout=15
+            ) as result:
+                name = json.load(result)["full_name"]
+        except (OSError, ValueError, KeyError):
+            raise RuntimeError(
+                "Could not reach GitHub to check the management command. "
+                "Check internet access and try again."
+            ) from None
     if not re.fullmatch(r"[a-zA-Z0-9-]+/marzneshin", name):
         raise RuntimeError("Cannot verify the management repository.")
     marker = CONFIG.parent / "repository"
