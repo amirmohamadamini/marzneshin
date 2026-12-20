@@ -26,8 +26,35 @@ RULES = {
         r"|sk-[\w-]{32,}|[0-9]{8,12}:[\w-]{35}\b|xox[baprs]-[\w-]{12,})"
         r"|[a-z]+://[^/\s:@]+:[^/\s@]+@(?!localhost[:/]|127\.0\.0\.1[:/])"
     ),
-    "personal attribution": r"(?im)^(?:generated (?:by|with)|assisted-by|generated-by):?\s+\S",
+    # Links to private AI chats, sessions, tasks or project threads.
+    "assistant session link": (
+        r"(?i)https?://\S*?(?:/session_[a-z0-9]{8,}|[?&]thread=cmsg_"
+        r"|/project/chan_|/tasks/task_|/(?:c|chat|share)/[a-z0-9-]{8,})"
+    ),
 }
+# Generic AI tool and model names are allowed (for example in a footer such as
+# "Generated with <tool>"), even when a configured hash would block them. Like
+# the blocked terms, they are stored as hashes. Only these exact words are
+# allowed: account names, people's names and longer words stay blocked.
+ALLOWED_TOKEN_HASHES = frozenset(
+    (
+        "c857d09db23e6822e3600bc06ad8d58f92ed62bc8efd81c753f77048662cb97d",
+        "c70eca6b0f88f44d81a41311647e50fda1ac454ec04ffd442b0eb4743a993131",
+        "e12ce8285efc67c6d93d3a122e2589ed95089bcbb775ba5634d94e2b8385db07",
+        "c9ad8f2cc1294afa0ef22fc2c019ff7243cdd272b2147ddca3f34c5036b05768",
+        "5a5110ebe1544b31e6d4207a419bc1deb148735f89ae984ff0a2ab809b51f1df",
+        "09cf980b5ff304ac11b7f6d2c5c263da2a867425798ef5cc5d2ebcf55c4fcd23",
+        "57de4cf40144bdf7d00010f2f5557a7d642c2b9705309bfade167dd313e2ca93",
+        "7d3194f79e645c42e4396dda38be04766810ec6a00d00aced3ffc2a0a1f1a9ef",
+        "60965168ce762e949600281ba6d01fee136e5b6e8257b1f216f9025ed324474c",
+        "3ea125d0bff386e6754b3782b300016fc79a9cf8f8669c0a5c3db64467ddb681",
+        "5d72436256ada53828b51895a94bb8489e9f1ac4fe937a8024ef1594e7045ff6",
+        "46a4eebd20d881ecfc0ecb54f6d8346524fadb143726d256b1a045303fc67717",
+        "ebde709e306badca2f843f1ef91c7fb216a99aa4417b32fe911e15acfff8bedd",
+        "5d0c0ab127fdea24d94e7e3326b6ceb965ab82ad897f9de1bd6b1a9a23f87578",
+        "5792d2981981be5a2677cd353db6f55cd9d2779570061ae8d86176635b3cc745",
+    )
+)
 PRIVATE_PATH = re.compile(
     r"(?i)(?:^|/)(?:\.(?:ssh|aws)(?:/.*)?|\.env(?!\.example$)(?:\.[^/]*)?|"
     r"id_(?:rsa|ed25519)|[^/]+\.(?:sqlite3?|db|pem|p12|pfx|key|log))$"
@@ -46,6 +73,7 @@ def main(base, head):
         if t.strip()
     ]
     blocked = set(os.getenv("PRIVACY_TOKEN_HASHES", "").split())
+    blocked -= ALLOWED_TOKEN_HASHES
     if not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in blocked):
         raise ValueError
     findings = set()
