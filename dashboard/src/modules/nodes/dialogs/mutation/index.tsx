@@ -22,7 +22,7 @@ import {
 } from "@marzneshin/common/components";
 import { useTranslation } from "react-i18next";
 import {
-    NodeSchema,
+    nodeSchemaFor,
     useNodesCreationMutation,
     useNodesUpdateMutation,
 } from "../..";
@@ -48,10 +48,16 @@ export const MutationDialog: FC<MutationDialogProps<NodeType>> = ({
         proxy_url: "",
     }), []);
 
+    // Only the proxy URL saved for this node may keep its masked password.
+    const schema = useMemo(
+        () => nodeSchemaFor(entity?.proxy_url),
+        [entity?.proxy_url],
+    );
+
     const { onOpenChange, open, form, handleSubmit } = useMutationDialog({
         entity,
         onClose,
-        schema: NodeSchema,
+        schema,
         createMutation,
         updateMutation,
         defaultValue,

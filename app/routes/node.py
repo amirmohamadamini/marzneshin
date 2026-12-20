@@ -31,6 +31,7 @@ from app.models.node import (
     BackendStats,
 )
 from app.models.system import TrafficUsageSeries
+from app.utils.proxy import proxy_update
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["Node"])
@@ -129,11 +130,12 @@ async def modify_node(
     if not db_node:
         raise HTTPException(status_code=404, detail="Node not found")
 
-    proxy_url = (
-        modified_node.proxy_url
-        if "proxy_url" in modified_node.model_fields_set
-        else db_node.proxy_url
-    )
+    proxy_url = db_node.proxy_url
+    if "proxy_url" in modified_node.model_fields_set:
+        try:
+            proxy_url = proxy_update(proxy_url, modified_node.proxy_url)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error))
     if (
         proxy_url
         and (modified_node.connection_backend or db_node.connection_backend)

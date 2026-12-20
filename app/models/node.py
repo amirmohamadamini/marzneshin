@@ -9,7 +9,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.utils.proxy import mask_proxy_url, validate_proxy_url
+from app.utils.proxy import is_masked, mask_proxy_url, validate_proxy_url
 
 
 class BackendConfigFormat(IntEnum):
@@ -84,8 +84,15 @@ def check_proxy_backend(proxy_url, connection_backend):
         raise ValueError("a proxy needs the grpclib connection backend")
 
 
+def check_new_proxy_url(value: str | None) -> str | None:
+    value = check_proxy_url(value)
+    if is_masked(value):
+        raise ValueError("enter the proxy password instead of ***")
+    return value
+
+
 class NodeCreate(Node):
-    _check_proxy = field_validator("proxy_url")(check_proxy_url)
+    _check_proxy = field_validator("proxy_url")(check_new_proxy_url)
 
     @model_validator(mode="after")
     def proxy_backend(self):

@@ -3,6 +3,21 @@
 from urllib.parse import quote, unquote, urlsplit
 
 PROXY_SCHEMES = ("socks5", "socks4", "http")
+# What mask_proxy_url shows in place of a password.
+MASK = "***"
+
+
+def checked_port(parsed, what: str) -> int | None:
+    """The URL's port, or None when it has none; raise unless 1-65535."""
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError(f"{what} port is invalid") from None
+    if port is None and parsed.netloc.endswith(":"):
+        raise ValueError(f"{what} port is invalid")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError(f"{what} port must be between 1 and 65535")
+    return port
 
 
 def validate_proxy_url(url: str) -> str:
@@ -19,15 +34,35 @@ def validate_proxy_url(url: str) -> str:
         raise ValueError(
             "proxy scheme must be one of: " + ", ".join(PROXY_SCHEMES)
         )
-    try:
-        port = parsed.port
-    except ValueError:
-        raise ValueError("proxy port is invalid") from None
+    port = checked_port(parsed, "proxy")
     if not parsed.hostname or port is None:
         raise ValueError("proxy URL must include a host and a port")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         raise ValueError("proxy URL must not have a path or query")
     return f"{scheme}://{parsed.netloc}"
+
+
+def is_masked(url: str | None) -> bool:
+    """True when a proxy URL carries the mask instead of a password."""
+    return bool(url) and urlsplit(url).password == MASK
+
+
+def proxy_update(stored: str | None, submitted: str | None) -> str | None:
+    """The proxy URL to store when a client sends `submitted`.
+
+    The dashboard sends back the masked URL when the proxy is unchanged;
+    then the stored URL is kept. A masked URL that differs from the stored
+    one (a changed host, port, scheme or user, or a form opened before the
+    proxy changed) is refused, so the old password never moves to another
+    endpoint and the mask is never stored as a password.
+    """
+    if not is_masked(submitted):
+        return submitted
+    if submitted == mask_proxy_url(stored):
+        return stored
+    raise ValueError(
+        "The proxy changed, so enter its password again instead of " f"{MASK}."
+    )
 
 
 def mask_proxy_url(url: str | None) -> str | None:
@@ -39,7 +74,7 @@ def mask_proxy_url(url: str | None) -> str | None:
         return url
     host = parsed.netloc.rsplit("@", 1)[1]
     user = quote(unquote(parsed.username or ""), safe="")
-    return f"{parsed.scheme}://{user}:***@{host}"
+    return f"{parsed.scheme}://{user}:{MASK}@{host}"
 
 
 def scrub(text: str, url: str | None) -> str:

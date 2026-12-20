@@ -13,8 +13,13 @@ from app.utils.proxy import mask_proxy_url, scrub, validate_proxy_url
         ("socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
         (" SOCKS5://u:p@localhost:1080/ ", "socks5://u:p@localhost:1080"),
         ("socks4://10.0.0.1:1080", "socks4://10.0.0.1:1080"),
-        ("http://user:p%40ss@localhost:3128", "http://user:p%40ss@localhost:3128"),
+        (
+            "http://user:p%40ss@localhost:3128",
+            "http://user:p%40ss@localhost:3128",
+        ),
         ("http://[::1]:3128", "http://[::1]:3128"),
+        ("socks5://[2001:db8::1]:1", "socks5://[2001:db8::1]:1"),
+        ("socks5://localhost:65535", "socks5://localhost:65535"),
     ],
 )
 def test_validate_proxy_url_accepts(url, expected):
@@ -30,6 +35,11 @@ def test_validate_proxy_url_accepts(url, expected):
         "socks5://proxy.test",
         "socks5://:1080",
         "socks5://proxy.test:99999",
+        "socks5://proxy.test:0",
+        "socks5://proxy.test:65536",
+        "socks5://proxy.test:",
+        "socks5://[::1]",
+        "socks5://[::1:1080",
         "socks5://proxy.test:1080/path",
         "socks5://proxy.test:1080?x=1",
         "proxy.test:1080",
@@ -60,6 +70,9 @@ def test_mask_and_scrub():
         "https://tg.example.com/",
         "http://localhost:8081",
         "http://127.0.0.1:8081",
+        "http://[::1]:8081",
+        "https://[2001:db8::1]:8443",
+        "https://tg.example.com:65535/relay",
     ],
 )
 def test_api_base_url_accepts(url):
@@ -73,6 +86,13 @@ def test_api_base_url_accepts(url):
         "ftp://tg.example.com",
         "https://",
         "https://user:pw@localhost/",
+        "https://user@example.com",
+        "https://:pw@example.com",
+        "https://@tg.example.com",
+        "https://tg.example.com:0",
+        "https://tg.example.com:65536",
+        "https://tg.example.com:x",
+        "http://[::2]:8081",
         "https://tg.example.com?x=1",
     ],
 )
