@@ -94,7 +94,7 @@ import hashlib, os, sys
 from sqlalchemy import create_engine
 with create_engine(os.environ["SQLALCHEMY_DATABASE_URL"]).begin() as conn:
     query = conn.exec_driver_sql
-    revision = "57eba0a293f2" if sys.argv[1] in ("seed", "restored", "verify-old") else "162f0baf374f"
+    revision = "57eba0a293f2" if sys.argv[1] in ("seed", "restored", "verify-old") else "61b7ca2de5f4"
     assert query("SELECT version_num FROM alembic_version").scalar_one() == revision
     if sys.argv[1] == "seed":
         query("INSERT INTO admins(username,hashed_password,is_sudo,created_at) VALUES ('fixture','test-only',TRUE,CURRENT_TIMESTAMP)")
