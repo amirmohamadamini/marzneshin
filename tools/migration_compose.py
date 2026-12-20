@@ -20,8 +20,11 @@ def docker(*args, content=None, timeout=60):
             timeout=timeout,
         ).stdout
     except (OSError, subprocess.SubprocessError):
+        # Name only the subcommand: arguments and output can hold settings.
+        command = " ".join(args[:2] if args[0] in ("compose", "image") else args[:1])
         raise RuntimeError(
-            "Check local Docker access, Compose v2 and the project files."
+            f"The command 'docker {command}' failed. Check that Docker is "
+            "running and the panel's Compose files are valid."
         ) from None
 
 
@@ -56,15 +59,18 @@ def discover():
             matches.append((file, project, cid))
     if not matches:
         raise RuntimeError(
-            "No running single-file Marzneshin Compose project."
+            "No running Marzneshin panel was found. Start the panel (for "
+            "example: sudo marzneshin restart) and run this again. Panels "
+            "started from several Compose files need the manual guide."
         )
     if len(matches) == 1:
         return matches[0]
-    for index, (_, project, cid) in enumerate(matches, 1):
-        print(f"{index}. {project} ({cid[:12]})")
-    choice = input("Select the project number: ").strip()
+    print("Several Marzneshin panels are running:")
+    for index, (file, project, cid) in enumerate(matches, 1):
+        print(f"  {index}. {project} ({file})")
+    choice = input(f"Which one should be migrated? [1-{len(matches)}] ").strip()
     if choice not in map(str, range(1, len(matches) + 1)):
-        raise RuntimeError("Invalid project number.")
+        raise RuntimeError("No valid panel number was entered. Nothing was changed.")
     return matches[int(choice) - 1]
 
 

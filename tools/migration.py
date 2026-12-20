@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import signal
 import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -23,6 +24,16 @@ ROOT = Path("/var/backups/marzneshin")
 CURRENT = ROOT / "current"
 IMAGE = "docker.io/amiramini/marzneshin@sha256:2ce40abc703961d5782ed6437148eaf05bc45561e753d5726236ba8f3f31c1ba"
 SERVICE = "marzneshin"
+GUIDE = "https://github.com/amirmohamadamini/marzneshin/blob/master/docs/migration.md"
+# Slow servers can take a while to start the panel after the image changes.
+READY_SECONDS = 180
+
+
+class Cancelled(Exception):
+    pass
+
+
+switched = False
 
 
 def require(condition, message):
@@ -32,6 +43,26 @@ def require(condition, message):
 
 def docker(*args):
     return compose.docker(*args, timeout=None).decode().strip()
+
+
+def step(message):
+    print(message, flush=True)
+
+
+def gigabytes(size):
+    return f"{size / 1e9:.1f} GB"
+
+
+def pull(image):
+    # Show Docker's own progress: a slow download should not look stuck.
+    try:
+        subprocess.run(["docker", "pull", image], check=True, timeout=None)
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(
+            "Could not download the v0.8.2 panel image from Docker Hub. "
+            "Check this server's internet access (some networks need a "
+            "registry mirror) and try again. Nothing was changed."
+        ) from None
 
 
 def dc(file, project, *args):
@@ -59,13 +90,16 @@ def replace(file, content):
     os.replace(tmp.name, file)
 
 
-def ready(file, project, env, image):
+def ready(file, project, env, image, seconds=READY_SECONDS):
     port = int(env.get("UVICORN_PORT", 8000))
     host = env.get("UVICORN_HOST", "0.0.0.0")
     require(
-        host in ("0.0.0.0", "127.0.0.1"), "Expected local or wildcard IPv4."
+        host in ("0.0.0.0", "127.0.0.1"),
+        "UVICORN_HOST must be 0.0.0.0 or 127.0.0.1 so the panel can be "
+        "checked locally. Use the manual guide for other addresses.",
     )
-    for _ in range(30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         if env.get("UVICORN_SSL_CERTFILE"):
             # No credentials are sent to this loopback liveness probe.
@@ -86,8 +120,11 @@ def ready(file, project, env, image):
             pass
         finally:
             conn.close()
-        time.sleep(1)
-    raise RuntimeError("Panel authentication endpoint did not become ready.")
+        time.sleep(2)
+    raise RuntimeError(
+        f"The panel did not answer on port {port} within {seconds} seconds. "
+        "Check it with: sudo docker compose logs marzneshin"
+    )
 
 
 def stop(file, project, images, expected=None):
@@ -149,11 +186,19 @@ def start(file, project, env, image):
 
 
 def database_for(file, project, env, data):
-    if (
-        env.get("SQLALCHEMY_DATABASE_URL")
-        == "sqlite:////var/lib/marzneshin/db.sqlite3"
-    ):
+    url = env.get("SQLALCHEMY_DATABASE_URL", "")
+    if url == "sqlite:////var/lib/marzneshin/db.sqlite3":
         return db.SQLite(data / "db.sqlite3", IMAGE, docker)
+    require(
+        url,
+        "SQLALCHEMY_DATABASE_URL is not set for the panel, so the database may "
+        "be inside the container. Follow the SQLite note in the manual guide.",
+    )
+    require(
+        not url.startswith("sqlite"),
+        "SQLite must use sqlite:////var/lib/marzneshin/db.sqlite3 on the panel "
+        "data mount. Follow the SQLite note in the manual guide.",
+    )
     from migration_server import Server
 
     return Server(file, project, env, IMAGE)
@@ -171,7 +216,7 @@ def panel_files(data, storage):
 
 
 def rollback():
-    print("Recovering previous image with current database…")
+    print("Restoring the previous panel with the current database…", flush=True)
     folder = CURRENT.resolve(strict=True)
     state = json.loads((folder / "state.json").read_text())
     file = Path(state["file"])
@@ -232,9 +277,11 @@ def rollback():
 def migrate():
     require(
         not CURRENT.is_symlink() and not CURRENT.exists(),
-        "Active migration exists. Review current backup before retrying.",
+        f"A previous migration is still active ({CURRENT.resolve()}). The panel "
+        f"already runs the fork, or that switch was interrupted. To undo it, "
+        f"run: sudo bash {CURRENT / 'rollback.sh'}",
     )
-    docker("compose", "version")
+    step("Step 1/5: Finding the running panel…")
     file, project, cid = compose.discover()
     data, env, old = original = compose.inspect_panel(file, project, cid)
     require(
@@ -247,11 +294,12 @@ def migrate():
         )
     signature = fingerprint(file.parent)
     management = cli.plan(file, project, data)
-    ready(file, project, env, old)
-    print("Checking published v0.8.2 and the database…", flush=True)
-    docker("pull", IMAGE)
+    ready(file, project, env, old, 30)
+    step("Step 2/5: Downloading the v0.8.2 panel image…")
+    pull(IMAGE)
     image = docker("image", "inspect", "-f", "{{.Id}}", IMAGE)
-    require(image != old, "Already running v0.8.2.")
+    require(image != old, "This panel already runs v0.8.2. Nothing to do.")
+    step("Step 3/5: Checking the database…")
     database = database_for(file, project, env, data)
     database.check(db.UPSTREAM)
     storage = database.storage
@@ -273,18 +321,26 @@ def migrate():
     )
     db_size = database.size
     size += db_size
+    needed = 4 * db_size + 100_000_000
+    free = shutil.disk_usage(storage or data).free
     require(
-        shutil.disk_usage(storage or data).free > 4 * db_size + 100_000_000,
-        "Free more space on the database volume.",
+        free > needed,
+        f"Not enough free disk space for the database: {gigabytes(needed)} "
+        f"needed, {gigabytes(free)} free. Free some space and try again.",
     )
     image_size = int(docker("image", "inspect", "-f", "{{.Size}}", old))
+    needed = 3 * size + 2 * image_size + 100_000_000
+    free = shutil.disk_usage(ROOT).free
     require(
-        shutil.disk_usage(ROOT).free > 3 * size + 2 * image_size + 100_000_000,
-        "Free more backup disk space.",
+        free > needed,
+        f"Not enough free disk space for the backup in {ROOT}: "
+        f"{gigabytes(needed)} needed, {gigabytes(free)} free. "
+        "Free some space and try again.",
     )
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-        print(
-            "Rehearsing upgrade and downgrade on an isolated copy…", flush=True
+        step(
+            "Step 4/5: Testing the upgrade and rollback on a private copy of "
+            "the database. Large databases can take several minutes…"
         )
         snapshot = database.backup(Path(temp))
         require(
@@ -292,15 +348,27 @@ def migrate():
             "Staging record counts differ. Pause writers and retry.",
         )
     candidate = compose.candidate(file, project, IMAGE)
+    kind = env["SQLALCHEMY_DATABASE_URL"].split("://")[0].split("+")[0]
     print(
-        f"Project {project}, {file}, database {env['SQLALCHEMY_DATABASE_URL'].split('://')[0]}, storage {data}, port {int(env.get('UVICORN_PORT',8000))}"
+        "\nAll checks passed. Ready to switch this panel to v0.8.2:\n"
+        f"  Compose project: {project} ({file})\n"
+        f"  Database:        {kind}\n"
+        f"  Panel data:      {data}\n"
+        f"  Panel port:      {int(env.get('UVICORN_PORT', 8000))}\n"
+        f"  Backup folder:   {ROOT}\n"
+        "\nWhat happens next:\n"
+        "  - The panel stops for a few minutes. Nodes and the database keep running.\n"
+        "  - A full backup is saved first. If anything fails, the old panel is restored.\n"
+        "  - Keep this terminal open until it finishes.\n"
+        "\nBefore you continue, stop anything else that changes the panel's data,\n"
+        "such as a second panel, scheduled scripts or automatic updates.\n"
+        "\nGoing back to upstream later is possible, but it removes admin quotas and\n"
+        "cleanup settings, may reactivate users paused by quotas, and cannot undo\n"
+        "deleted users.\n"
     )
-    print("Pause other writers and deployments. Only the panel will restart.")
-    print(
-        "Rollback drains traffic and retains compatible writes. It removes quotas and cleanup metadata, may reactivate quota-paused users and cannot undo deletions."
-    )
-    if input("Switch to v0.8.2? [y/N] ").strip().lower() not in ("y", "yes"):
-        return
+    if input("Switch to v0.8.2 now? [y/N] ").strip().lower() not in ("y", "yes"):
+        raise Cancelled()
+    step("Step 5/5: Backing up and switching the panel…")
     folder = Path(tempfile.mkdtemp(prefix="switch-", dir=ROOT))
     tag = f"local/marzneshin:{folder.name}"
     previous = compose.candidate(file, project, tag)
@@ -310,7 +378,9 @@ def migrate():
     for path in HERE.glob("migration*.py"):
         shutil.copy2(path, folder)
     (folder / "rollback.sh").write_text(
-        'set -eu\ncd -P "$(dirname "$0")"\nexec python3 -I migration.py rollback\n'
+        'set -eu\ncd -P "$(dirname "$0")"\n'
+        'if [ "$(id -u)" -ne 0 ]; then exec sudo python3 -I migration.py rollback; fi\n'
+        "exec python3 -I migration.py rollback\n"
     )
     (folder / "candidate").write_bytes(candidate)
     (folder / "previous").write_bytes(previous)
@@ -339,7 +409,9 @@ def migrate():
         "Database changed.",
     )
     cli.save(management, folder)
-    print("Backup:", folder, flush=True)
+    step(f"Backup folder: {folder}")
+    global switched
+    switched = True
     CURRENT.symlink_to(folder)
     try:
         stop(file, project, (old,), cid)
@@ -369,15 +441,39 @@ def migrate():
         start(file, project, env, image)
         database.check(db.TARGET)
         cli.apply(folder)
-    except BaseException:
+    except BaseException as error:
+        print(
+            "\nThe switch failed:",
+            describe(error),
+            "\nRestoring the previous panel automatically…",
+            flush=True,
+        )
         rollback()
         raise
-    print("Panel ready. Verify login, subscriptions and nodes.")
-    print("Rollback: sudo bash", CURRENT / "rollback.sh")
+    print(
+        "\nDone. The panel now runs v0.8.2.\n"
+        "Before you reopen access, sign in with an existing admin and check\n"
+        "users, nodes and a subscription link.\n"
+        + ("  Status:   sudo marzneshin status\n" if management else "")
+        + f"  Undo:     sudo bash {CURRENT / 'rollback.sh'}\n"
+        f"  Backup:   {folder}"
+    )
 
 
 def interrupt(*_):
     raise KeyboardInterrupt
+
+
+def describe(error):
+    if type(error) is RuntimeError:
+        return str(error)
+    if isinstance(error, KeyboardInterrupt):
+        return "Interrupted."
+    if isinstance(error, OSError) and error.strerror:
+        # Only the OS reason and path: never echo commands or settings.
+        where = f" ({error.filename})" if error.filename else ""
+        return f"{error.strerror}{where}."
+    return f"Unexpected {type(error).__name__}."
 
 
 if __name__ == "__main__":
@@ -385,13 +481,32 @@ if __name__ == "__main__":
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
     try:
+        require(os.geteuid() == 0, "Run this as root, for example with sudo.")
+        require(
+            shutil.which("docker"),
+            "Docker is not installed. Install Docker and Docker Compose v2 first.",
+        )
+        try:
+            docker("info", "-f", "{{.ServerVersion}}")
+        except RuntimeError:
+            raise RuntimeError(
+                "Docker is not running. Start it with: sudo systemctl start docker"
+            ) from None
+        try:
+            docker("compose", "version")
+        except RuntimeError:
+            raise RuntimeError(
+                "Docker Compose v2 (the 'docker compose' command) is required. "
+                "Install the docker-compose-plugin package."
+            ) from None
         require(
             not os.getenv("DOCKER_HOST")
             and docker(
                 "context", "inspect", "-f", "{{.Endpoints.docker.Host}}"
             )
             == "unix:///var/run/docker.sock",
-            "Use the default local Docker socket.",
+            "Use the default local Docker socket (unset DOCKER_HOST and "
+            "run: docker context use default).",
         )
         ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(
@@ -401,7 +516,12 @@ if __name__ == "__main__":
             "Use a private root-owned backup directory.",
         )
         with (ROOT / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError(
+                    "Another migration or rollback is running. Wait for it to finish."
+                ) from None
             if sys.argv[1:] == ["rollback"]:
                 require(
                     CURRENT.resolve() == HERE,
@@ -410,15 +530,24 @@ if __name__ == "__main__":
                 rollback()
             else:
                 migrate()
+    except Cancelled:
+        print("Cancelled. Nothing was changed.")
     except BaseException as error:
-        print(
-            str(error)
-            if type(error) is RuntimeError
-            else "Migration stopped. Check Docker, Compose, configuration and database permissions."
-        )
-        if CURRENT.is_symlink():
+        active = CURRENT.is_symlink()
+        if isinstance(error, (KeyboardInterrupt, EOFError)) and not (
+            active or switched
+        ):
+            print("\nCancelled. Nothing was changed.")
+            sys.exit(1)
+        print("\nError:", describe(error))
+        if active:
             print(
-                "Review backup and retry recovery: sudo bash",
+                "The panel may still be offline. Your backup is in",
+                CURRENT.resolve(),
+                "\nFix the problem above, then retry the recovery: sudo bash",
                 CURRENT / "rollback.sh",
             )
+        elif not switched and sys.argv[1:] != ["rollback"]:
+            print("Nothing was changed. The old panel is still running.")
+        print("Guide:", GUIDE)
         sys.exit(1)
