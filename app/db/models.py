@@ -553,6 +553,7 @@ class Node(Base):
     connection_backend = Column(String(32))
     address = Column(String(256))
     port = Column(Integer)
+    proxy_url = Column(String(512))
     xray_version = Column(String(32))
     inbounds = relationship(
         "Inbound", back_populates="node", cascade="all, delete"

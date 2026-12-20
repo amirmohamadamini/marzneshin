@@ -4,6 +4,8 @@ import tempfile
 from pathlib import Path
 
 from grpclib.client import Channel
+from grpclib.protocol import H2Protocol
+from python_socks.async_.asyncio import Proxy
 
 from .base import MarzNodeBase
 from .database import MarzNodeDB
@@ -17,8 +19,47 @@ from .marznode_pb2 import (
 from ..config.env import NODE_TLS_CA_FILE
 from ..utils.crypto import create_secure_context
 
+DIRECT_CONNECT_TIMEOUT = 2
+PROXY_CONNECT_TIMEOUT = 10
+
+
+class ProxiedChannel(Channel):
+    """A grpclib channel that reaches the node through a proxy.
+
+    The proxy only relays TCP: TLS and gRPC run end to end with the node.
+    """
+
+    def __init__(self, *args, proxy_url: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._proxy_url = proxy_url
+
+    async def _create_connection(self) -> H2Protocol:
+        proxy = Proxy.from_url(self._proxy_url)
+        sock = await proxy.connect(
+            dest_host=self._host,
+            dest_port=self._port,
+            timeout=PROXY_CONNECT_TIMEOUT,
+        )
+        try:
+            _, protocol = await self._loop.create_connection(
+                self._protocol_factory,
+                sock=sock,
+                ssl=self._ssl,
+                server_hostname=(
+                    (self._config.ssl_target_name_override or self._host)
+                    if self._ssl is not None
+                    else None
+                ),
+            )
+        except BaseException:
+            sock.close()
+            raise
+        return protocol
+
 
 class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
+    _connect_timeout = DIRECT_CONNECT_TIMEOUT
+
     def __init__(
         self,
         node_id: int,
@@ -27,6 +68,7 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
         ssl_key: str,
         ssl_cert: str,
         usage_coefficient: int = 1,
+        proxy_url: str | None = None,
     ):
         super().__init__(node_id, usage_coefficient, queue_limit=1)
         self._address = address
@@ -39,7 +81,13 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
             key.write_text(ssl_key, encoding="ascii")
             ctx = create_secure_context(str(cert), str(key), NODE_TLS_CA_FILE)
 
-        self._channel = Channel(self._address, self._port, ssl=ctx)
+        if proxy_url:
+            self._channel = ProxiedChannel(
+                self._address, self._port, ssl=ctx, proxy_url=proxy_url
+            )
+            self._connect_timeout = PROXY_CONNECT_TIMEOUT + 2
+        else:
+            self._channel = Channel(self._address, self._port, ssl=ctx)
         self._stub = MarzServiceStub(self._channel)
         self._monitor_task = asyncio.create_task(self._monitor_channel())
         atexit.register(self._channel.close)
@@ -54,7 +102,9 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
     async def _monitor_channel(self):
         while True:
             try:
-                await asyncio.wait_for(self._channel.__connect__(), timeout=2)
+                await asyncio.wait_for(
+                    self._channel.__connect__(), timeout=self._connect_timeout
+                )
             except Exception as exc:
                 await self._disconnect()
                 self._sync_failed("connection", exc)

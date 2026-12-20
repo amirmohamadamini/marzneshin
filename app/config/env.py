@@ -50,6 +50,7 @@ TELEGRAM_ADMIN_ID = config(
     ],
 )
 TELEGRAM_PROXY_URL = config("TELEGRAM_PROXY_URL", default="")
+TELEGRAM_API_BASE_URL = config("TELEGRAM_API_BASE_URL", default="")
 TELEGRAM_LOGGER_CHANNEL_ID = config(
     "TELEGRAM_LOGGER_CHANNEL_ID", cast=int, default=0
 )
