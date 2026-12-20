@@ -416,6 +416,8 @@ def default_template(db, fmt: TemplateFormat) -> str:
             SubscriptionTemplate.format == fmt.value,
             SubscriptionTemplate.is_default.is_(True),
         )
+        # Older data may hold two defaults: use the newest one.
+        .order_by(SubscriptionTemplate.id.desc())
         .first()
     )
     if row is not None:

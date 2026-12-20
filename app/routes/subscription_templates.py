@@ -89,8 +89,20 @@ def _clear_other_defaults(db, template: SubscriptionTemplate):
     ).update({SubscriptionTemplate.is_default: False})
 
 
-def _commit(db):
+def _commit(db, template: SubscriptionTemplate):
+    """Save a template, and when it is a default, unset the other defaults
+    of its format in the same transaction.
+
+    Default changes are serialized by locking the single settings row
+    (PostgreSQL, MySQL and MariaDB): a lock on template rows would not stop
+    two requests that both add the first default of a format. SQLite
+    already allows one writer at a time.
+    """
     try:
+        if template.is_default:
+            db.query(Settings.id).with_for_update().first()
+            db.flush()
+            _clear_other_defaults(db, template)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -117,10 +129,7 @@ def create_template(new: SubscriptionTemplateCreate, db: DBDep):
         is_default=new.is_default,
     )
     db.add(template)
-    _commit(db)
-    if template.is_default:
-        _clear_other_defaults(db, template)
-        db.commit()
+    _commit(db, template)
     db.refresh(template)
     return _response(db, template)
 
@@ -345,9 +354,7 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
         template.name = modify.name.strip()
     if modify.is_default is not None:
         template.is_default = modify.is_default
-        if modify.is_default:
-            _clear_other_defaults(db, template)
-    _commit(db)
+    _commit(db, template)
     db.refresh(template)
     return _response(db, template)
 
