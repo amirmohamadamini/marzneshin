@@ -7,6 +7,7 @@ from . import (
     service,
     inbounds,
     subscription,
+    subscription_templates,
     system,
     user,
 )
@@ -19,6 +20,7 @@ api_router.include_router(node.router, prefix="/api")
 api_router.include_router(service.router, prefix="/api")
 api_router.include_router(inbounds.router, prefix="/api")
 api_router.include_router(subscription.router)
+api_router.include_router(subscription_templates.router, prefix="/api")
 api_router.include_router(system.router, prefix="/api")
 api_router.include_router(user.router, prefix="/api")
 

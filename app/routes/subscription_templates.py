@@ -1,0 +1,367 @@
+import json
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
+
+from app.db import crud
+from app.db.models import (
+    InboundHost as DBInboundHost,
+    Settings,
+    SubscriptionTemplate,
+)
+from app.dependencies import DBDep, sudo_admin
+from app.models.proxy import REMOVED_PROTOCOLS
+from app.models.settings import SubscriptionSettings
+from app.models.subscription_template import (
+    BuiltinTemplate,
+    HostGenerated,
+    LintResult,
+    OverrideLintRequest,
+    PreviewClient,
+    PreviewRequest,
+    PreviewResponse,
+    SubscriptionTemplateCreate,
+    SubscriptionTemplateModify,
+    SubscriptionTemplateResponse,
+    SubscriptionTemplateSummary,
+    TemplateFormat,
+    TemplateLintRequest,
+)
+from app.models.user import UserResponse
+from app.utils.share import (
+    create_config,
+    encode_title,
+    generate_subscription,
+    generate_subscription_template,
+    setup_format_variables,
+)
+from app.utils.subscription_templates import (
+    PanelClashConfig,
+    PanelClashMetaConfig,
+    PanelSingBoxConfig,
+    PanelXrayConfig,
+    builtin_template,
+    lint_override,
+    lint_template,
+)
+
+router = APIRouter(
+    prefix="/subscription-templates",
+    dependencies=[Depends(sudo_admin)],
+    tags=["Subscription templates"],
+)
+
+NOT_FOUND = "Template not found"
+
+MEDIA_TYPES = {
+    "links": "text/plain",
+    "base64-links": "text/plain",
+    "xray": "application/json",
+    "sing-box": "application/json",
+    "clash": "text/yaml",
+    "clash-meta": "text/yaml",
+    "template": "text/html",
+}
+
+
+def _response(db, template: SubscriptionTemplate):
+    out = SubscriptionTemplateResponse.model_validate(template)
+    out.host_ids = [
+        i
+        for (i,) in db.query(DBInboundHost.id).filter(
+            DBInboundHost.xray_template_id == template.id
+        )
+    ]
+    return out
+
+
+def _require_valid(fmt: TemplateFormat, content: str):
+    result = lint_template(fmt, content)
+    if not result.valid:
+        raise HTTPException(status_code=422, detail=result.model_dump())
+
+
+def _clear_other_defaults(db, template: SubscriptionTemplate):
+    db.query(SubscriptionTemplate).filter(
+        SubscriptionTemplate.format == template.format,
+        SubscriptionTemplate.id != template.id,
+    ).update({SubscriptionTemplate.is_default: False})
+
+
+def _commit(db):
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="A template with this name already exists"
+        )
+
+
+@router.get("", response_model=list[SubscriptionTemplateSummary])
+def list_templates(db: DBDep, format: TemplateFormat | None = Query(None)):
+    query = db.query(SubscriptionTemplate)
+    if format:
+        query = query.filter(SubscriptionTemplate.format == format.value)
+    return query.order_by(SubscriptionTemplate.name).all()
+
+
+@router.post("", response_model=SubscriptionTemplateResponse)
+def create_template(new: SubscriptionTemplateCreate, db: DBDep):
+    _require_valid(new.format, new.content)
+    template = SubscriptionTemplate(
+        name=new.name,
+        format=new.format.value,
+        content=new.content,
+        is_default=new.is_default,
+    )
+    db.add(template)
+    _commit(db)
+    if template.is_default:
+        _clear_other_defaults(db, template)
+        db.commit()
+    db.refresh(template)
+    return _response(db, template)
+
+
+@router.get("/builtin/{format}", response_model=BuiltinTemplate)
+def get_builtin(format: TemplateFormat):
+    source, content = builtin_template(format)
+    return BuiltinTemplate(format=format, source=source, content=content)
+
+
+@router.post("/lint", response_model=LintResult)
+def lint(request: TemplateLintRequest):
+    return lint_template(request.format, request.content)
+
+
+@router.post("/lint-override", response_model=LintResult)
+def lint_host_override(request: OverrideLintRequest):
+    return lint_override(request.format, request.override)
+
+
+@router.post("/preview", response_model=PreviewResponse)
+def preview(request: PreviewRequest, db: DBDep):
+    """Show exactly what a client would receive from a user's subscription
+    link. Unsaved drafts can be previewed; nothing is stored and the user's
+    last-update time is left alone."""
+    db_user = crud.get_user(db, request.username)
+    if not db_user or db_user.removed:
+        raise HTTPException(status_code=404, detail="User not found")
+    if request.draft:
+        _require_valid(request.draft.format, request.draft.content)
+    host_draft = None
+    if request.host:
+        if not crud.get_host(db, request.host.host_id):
+            raise HTTPException(status_code=404, detail="Host not found")
+        for fmt, value in (
+            (TemplateFormat.sing_box, request.host.sing_box_override),
+            (TemplateFormat.clash, request.host.clash_override),
+        ):
+            result = lint_override(fmt, value)
+            if not result.valid:
+                raise HTTPException(
+                    status_code=422, detail=result.model_dump()
+                )
+        _check_xray_template(db, request.host.xray_template_id)
+        host_draft = request.host.model_dump()
+
+    settings = SubscriptionSettings.model_validate(
+        db.query(Settings.subscription).first()[0]
+    )
+    user = UserResponse.model_validate(db_user)
+    headers = {
+        "content-disposition": f'attachment; filename="{user.username}"',
+        "profile-web-page-url": user.subscription_url,
+        "support-url": settings.support_link,
+        "profile-title": encode_title(settings.profile_title),
+        "profile-update-interval": str(settings.update_interval),
+        "subscription-userinfo": "; ".join(
+            f"{k}={v}"
+            for k, v in {
+                "upload": 0,
+                "download": user.used_traffic,
+                "total": user.data_limit or 0,
+                "expire": (
+                    int(user.expire_date.timestamp())
+                    if user.expire_strategy == "fixed_date"
+                    else 0
+                ),
+            }.items()
+        ),
+    }
+
+    client, matched = request.client.value, None
+    if request.client == PreviewClient.auto:
+        client = None
+        for rule in settings.rules:
+            if re.match(rule.pattern, request.user_agent):
+                client, matched = rule.result.value, rule.pattern.pattern
+                break
+        if client is None:
+            return PreviewResponse(
+                client="none",
+                media_type="text/plain",
+                headers={},
+                body=None,
+                note="No User-Agent rule matches, so this client gets no "
+                "subscription content.",
+            )
+        if client == "block":
+            return PreviewResponse(
+                client=client,
+                matched_rule=matched,
+                media_type="text/plain",
+                headers={},
+                body=None,
+                note="This User-Agent is blocked and gets a 404.",
+            )
+        if client == "template":
+            return PreviewResponse(
+                client=client,
+                matched_rule=matched,
+                media_type="text/html",
+                headers={},
+                body=generate_subscription_template(db_user, settings),
+            )
+
+    body = generate_subscription(
+        user=db_user,
+        config_format="links" if client == "base64-links" else client,
+        as_base64=client == "base64-links",
+        use_placeholder=not user.is_active
+        and settings.placeholder_if_disabled,
+        placeholder_remark=settings.placeholder_remark,
+        shuffle=False,
+        draft_template=(request.draft.model_dump() if request.draft else None),
+        host_draft=host_draft,
+    )
+    return PreviewResponse(
+        client=client,
+        matched_rule=matched,
+        media_type=MEDIA_TYPES[client],
+        headers=headers,
+        body=body,
+    )
+
+
+@router.get("/hosts/{host_id}/generated", response_model=HostGenerated)
+def host_generated(host_id: int, db: DBDep, username: str | None = None):
+    """What the panel generates for one host in each client format, before
+    any host override is applied. With no user, sample credentials are
+    used."""
+    host = crud.get_host(db, host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    if username:
+        db_user = crud.get_user(db, username)
+        if not db_user:
+            raise HTTPException(status_code=404, detail="User not found")
+        key, user_id = db_user.key, db_user.id
+        extra = UserResponse.model_validate(db_user).model_dump(
+            exclude={"subscription_url", "services", "inbounds"}
+        )
+    else:
+        key, user_id = "0" * 32, 1
+        extra = {"username": "preview", "used_traffic": 0, "is_active": True}
+
+    chained = [c.chained_host for c in host.chain]
+    if any(h.protocol in REMOVED_PROTOCOLS for h in [host, *chained]):
+        return HostGenerated(
+            xray=None, sing_box=None, clash=None, clash_meta=None
+        )
+    data = create_config(
+        host, key, setup_format_variables(extra), "preview", user_id, chained
+    )
+
+    def supported(handler):
+        return (
+            data.transport_type in handler.supported_transports
+            and data.protocol in handler.supported_protocols
+        )
+
+    return HostGenerated(
+        xray=(
+            json.dumps(PanelXrayConfig.create_outbounds(data), indent=2)
+            if supported(PanelXrayConfig)
+            else None
+        ),
+        sing_box=(
+            PanelSingBoxConfig("{}").create_outbound(data)
+            if supported(PanelSingBoxConfig) and not chained
+            else None
+        ),
+        clash=(
+            PanelClashConfig("{}")._get_node(data)
+            if supported(PanelClashConfig) and not chained
+            else None
+        ),
+        clash_meta=(
+            PanelClashMetaConfig("{}")._get_node(data)
+            if supported(PanelClashMetaConfig) and not chained
+            else None
+        ),
+    )
+
+
+def _check_xray_template(db, template_id: int | None):
+    if template_id is None:
+        return
+    found = (
+        db.query(SubscriptionTemplate.id)
+        .filter(
+            SubscriptionTemplate.id == template_id,
+            SubscriptionTemplate.format == TemplateFormat.xray.value,
+        )
+        .first()
+    )
+    if not found:
+        raise HTTPException(
+            status_code=422, detail="xray_template_id is not an Xray template"
+        )
+
+
+check_xray_template = _check_xray_template
+
+
+@router.get("/{id}", response_model=SubscriptionTemplateResponse)
+def get_template(id: int, db: DBDep):
+    template = db.get(SubscriptionTemplate, id)
+    if not template:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return _response(db, template)
+
+
+@router.put("/{id}", response_model=SubscriptionTemplateResponse)
+def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
+    template = db.get(SubscriptionTemplate, id)
+    if not template:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    if modify.content is not None:
+        _require_valid(TemplateFormat(template.format), modify.content)
+        template.content = modify.content
+    if modify.name is not None:
+        template.name = modify.name.strip()
+    if modify.is_default is not None:
+        template.is_default = modify.is_default
+        if modify.is_default:
+            _clear_other_defaults(db, template)
+    _commit(db)
+    db.refresh(template)
+    return _response(db, template)
+
+
+@router.delete("/{id}")
+def delete_template(id: int, db: DBDep):
+    template = db.get(SubscriptionTemplate, id)
+    if not template:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    # Not every database enforces ON DELETE SET NULL (SQLite without the
+    # foreign_keys pragma), so release the hosts explicitly.
+    db.query(DBInboundHost).filter(
+        DBInboundHost.xray_template_id == id
+    ).update({DBInboundHost.xray_template_id: None})
+    db.delete(template)
+    db.commit()
+    return {}

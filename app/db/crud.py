@@ -238,6 +238,9 @@ def add_host(db: Session, inbound: Inbound | None, host: InboundHostModify):
         ),
         allowinsecure=host.allowinsecure,
         weight=host.weight,
+        xray_template_id=host.xray_template_id,
+        sing_box_override=host.sing_box_override,
+        clash_override=host.clash_override,
         universal=host.universal,
         services=(
             db.query(Service).filter(Service.id.in_(host.service_ids)).all()
@@ -314,6 +317,9 @@ def update_host(db: Session, db_host: InboundHost, host: InboundHostModify):
         db.query(Service).filter(Service.id.in_(host.service_ids)).all()
     )
     db_host.weight = host.weight
+    db_host.xray_template_id = host.xray_template_id
+    db_host.sing_box_override = host.sing_box_override
+    db_host.clash_override = host.clash_override
     db.commit()
     db.refresh(db_host)
     return db_host

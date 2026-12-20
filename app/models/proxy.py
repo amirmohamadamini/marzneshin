@@ -163,8 +163,29 @@ class InboundHost(BaseModel):
     weight: int = 1
     inbound_id: int | None = None
     chain_ids: list[int] = Field(default_factory=list)
+    xray_template_id: int | None = None
+    sing_box_override: dict | None = None
+    clash_override: dict | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("sing_box_override", "clash_override")
+    @classmethod
+    def validate_client_override(cls, v, info):
+        from app.models.subscription_template import TemplateFormat
+        from app.utils.subscription_templates import lint_override
+
+        if not v:
+            return None
+        fmt = (
+            TemplateFormat.sing_box
+            if info.field_name == "sing_box_override"
+            else TemplateFormat.clash
+        )
+        result = lint_override(fmt, v)
+        if not result.valid:
+            raise ValueError("; ".join(i.message for i in result.issues))
+        return v
 
     @field_validator("remark", "address", "path")
     @classmethod
