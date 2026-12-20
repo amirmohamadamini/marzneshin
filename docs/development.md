@@ -167,6 +167,10 @@ Use **All statuses** with one specific admin to include active accounts. Leave t
 
 Run `CLEANUP_MARIADB_TESTS=1 python -m pytest tests/test_cleanup_concurrency.py` with Docker and PyMySQL to exercise races on a temporary MariaDB instance. This test provisions its own database.
 
+## Subscription templates
+
+Admins edit Xray, sing-box and Clash templates under Settings, and per-host choices in the host dialog. `app/utils/subscription_templates.py` resolves each format in this order: the host choice, the panel default, the `.env` file, then the bundled file. Templates are parsed as JSON or YAML data and never rendered with Jinja. Xray hosts pick a whole template, because each host gets its own Xray config. sing-box and Clash return one document for all hosts, so a host gets a JSON override merged into its own outbound. Keys that carry credentials or that selectors reference cannot be overridden. All template routes are sudo-only. Extend `tests/test_subscription_templates.py` when changing lint rules, lookup order or overrides.
+
 ## Outbound proxies
 
 `app/utils/proxy.py` validates and masks proxy URLs for both the Telegram notifier and node connections. Accept only schemes that `python-socks` can open (`socks5`, `socks4`, `http`). Never log or return a proxy password. Use `mask_proxy_url` for display and `scrub` for error text.

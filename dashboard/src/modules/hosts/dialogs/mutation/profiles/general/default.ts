@@ -17,4 +17,7 @@ export const generalProfileDefaultValue: GeneralSchemaType = {
     allowinsecure: false,
     fingerprint: "none",
     is_disabled: false,
+    xray_template_id: null,
+    sing_box_override: null,
+    clash_override: null,
 };
