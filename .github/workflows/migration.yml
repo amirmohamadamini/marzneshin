@@ -121,6 +121,11 @@ jobs:
               echo "SQLALCHEMY_DATABASE_URL=mysql+pymysql://testuser:testpassword@localhost:3307/testdb" >> $GITHUB_ENV
               ;;
           esac
+          # Run the template default tests against the real database too.
+          if [ "${{ matrix.db }}" != sqlite ]; then
+            grep '^SQLALCHEMY_DATABASE_URL=' "$GITHUB_ENV" | tail -1 \
+              | sed 's/^SQLALCHEMY_/TEMPLATES_TEST_/' >> "$GITHUB_ENV"
+          fi
 
       - name: Run Alembic Tests
         # Files run in parallel; tests within a file share one worker.
