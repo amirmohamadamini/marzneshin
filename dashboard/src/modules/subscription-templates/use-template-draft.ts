@@ -10,13 +10,24 @@ import {
 
 export const NEW = "new";
 
-export type Draft = {
-    /** The format and selection this draft was loaded for. */
-    key: string;
+export type Fields = {
     name: string;
     isDefault: boolean;
     content: string;
 };
+
+export type Draft = Fields & {
+    /** The format and selection this draft was loaded for. */
+    key: string;
+    /** The stored values: as loaded, or as the last save returned them. */
+    base: Fields;
+};
+
+const fieldsOf = (tpl: Template): Fields => ({
+    name: tpl.name,
+    isDefault: tpl.is_default,
+    content: tpl.content,
+});
 
 /**
  * The editable template for one format and selection.
@@ -27,6 +38,10 @@ export type Draft = {
  * "Load built-in" click never replaces what the user sees or edits. A
  * content edit also invalidates pending loads. Saving uses only a draft
  * that was loaded for the current selection.
+ *
+ * Saving an existing template sends only the fields changed since it was
+ * loaded or last saved, so a save here never undoes what another tab or
+ * admin changed in the fields this one left alone (such as the default).
  */
 export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
     const key = `${format}:${selected}`;
@@ -66,12 +81,14 @@ export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
             track(
                 fetchBuiltin(format),
                 (builtin) =>
-                    setDraft({
-                        key,
+                {
+                    const fields = {
                         name: "",
                         isDefault: false,
                         content: builtin.content,
-                    }),
+                    };
+                    setDraft({ key, ...fields, base: fields });
+                },
                 () => setFailed(key),
             );
             return;
@@ -80,12 +97,7 @@ export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
             fetchTemplate(Number(selected)),
             (tpl: Template) => {
                 if (tpl.format !== format) return setFailed(key);
-                setDraft({
-                    key,
-                    name: tpl.name,
-                    isDefault: tpl.is_default,
-                    content: tpl.content,
-                });
+                setDraft({ key, ...fieldsOf(tpl), base: fieldsOf(tpl) });
             },
             () => setFailed(key),
         );
@@ -114,7 +126,7 @@ export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
         return ok;
     };
 
-    const edit = (change: Partial<Omit<Draft, "key">>) => {
+    const edit = (change: Partial<Fields>) => {
         if (!current) return;
         // A newer edit wins over any load still on its way.
         if (change.content !== undefined) request.current++;
@@ -123,14 +135,39 @@ export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
 
     const save = (): Promise<Template> | undefined => {
         if (!current) return undefined;
-        const { name, content, isDefault } = current;
-        return selected === NEW
-            ? createTemplate({ name, format, content, is_default: isDefault })
-            : updateTemplate(Number(selected), {
-                  name,
-                  content,
-                  is_default: isDefault,
-              });
+        const { name, content, isDefault, base } = current;
+        if (selected === NEW)
+            return createTemplate({
+                name,
+                format,
+                content,
+                is_default: isDefault,
+            });
+        const forKey = key;
+        return updateTemplate(Number(selected), {
+            ...(name !== base.name && { name }),
+            ...(content !== base.content && { content }),
+            ...(isDefault !== base.isDefault && { is_default: isDefault }),
+        }).then((tpl) => {
+            // The stored values become the new base. A field left as it was
+            // when this save started takes the stored value (which may come
+            // from another tab); a field edited since keeps the newer edit.
+            const stored = fieldsOf(tpl);
+            const pick = <K extends keyof Fields>(d: Draft, k: K) =>
+                d[k] === current[k] ? stored[k] : d[k];
+            setDraft((d) =>
+                d?.key === forKey
+                    ? {
+                          key: forKey,
+                          base: stored,
+                          name: pick(d, "name"),
+                          isDefault: pick(d, "isDefault"),
+                          content: pick(d, "content"),
+                      }
+                    : d,
+            );
+            return tpl;
+        });
     };
 
     return {

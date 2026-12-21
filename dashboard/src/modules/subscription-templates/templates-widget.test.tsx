@@ -105,9 +105,8 @@ describe("SubscriptionTemplatesWidget", () => {
         await passLint();
         fireEvent.click(save());
         await waitFor(() => expect(api.updateTemplate).toHaveBeenCalledTimes(1));
-        expect(api.updateTemplate).toHaveBeenCalledWith(2, {
-            name: "B", content: "content 2", is_default: false,
-        });
+        // Nothing was edited in B, and nothing from A is sent.
+        expect(api.updateTemplate).toHaveBeenCalledWith(2, {});
     });
 
     it("keeps save disabled until edited content passes lint", async () => {
