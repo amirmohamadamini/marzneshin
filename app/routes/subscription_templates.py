@@ -217,7 +217,7 @@ def preview(request: PreviewRequest, db: DBDep):
                 body=generate_subscription_template(db_user, settings),
                 note=(
                     None
-                    if matched
+                    if matched is not None
                     else "The Accept header asks for HTML, so the "
                     "subscription page is returned before any rule."
                 ),

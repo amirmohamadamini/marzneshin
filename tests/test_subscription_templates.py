@@ -741,3 +741,23 @@ def test_preview_order_is_stable_when_live_shuffles(
         {"username": "alice", "client": "links"},
     )
     assert "shuffle" in out["note"]
+
+
+def test_preview_html_by_empty_rule_has_no_accept_note(
+    call, use_engine, parity_settings
+):
+    with Session(use_engine) as db:
+        row = db.query(Settings).first()
+        row.subscription = {
+            **row.subscription,
+            "rules": [{"pattern": "", "result": "template"}],
+        }
+        db.commit()
+    _, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "user_agent": "Any/1"},
+    )
+    assert out["client"] == "template" and out["matched_rule"] == ""
+    assert out["note"] is None

@@ -37,6 +37,7 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
     const [username, setUsername] = useState("");
     const [client, setClient] = useState<PreviewClient>(defaultClient);
     const [userAgent, setUserAgent] = useState("");
+    const [accept, setAccept] = useState("");
     const [result, setResult] = useState<PreviewResult | null>(null);
     const [errors, setErrors] = useState<LintIssue[]>([]);
     const [loading, setLoading] = useState(false);
@@ -48,6 +49,7 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
             username: username.trim(),
             client,
             user_agent: client === "auto" ? userAgent : undefined,
+            accept: client === "auto" ? accept : undefined,
             draft,
             host,
         })
@@ -61,7 +63,7 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
 
     return (
         <div className="space-y-2">
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <Input
                     aria-label={t("username")}
                     placeholder={t("username")}
@@ -83,12 +85,20 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
                     ))}
                 </select>
                 {client === "auto" && (
-                    <Input
-                        aria-label={t("page.subscription-templates.user-agent")}
-                        placeholder={t("page.subscription-templates.user-agent")}
-                        value={userAgent}
-                        onChange={(e) => setUserAgent(e.target.value)}
-                    />
+                    <>
+                        <Input
+                            aria-label={t("page.subscription-templates.user-agent")}
+                            placeholder={t("page.subscription-templates.user-agent")}
+                            value={userAgent}
+                            onChange={(e) => setUserAgent(e.target.value)}
+                        />
+                        <Input
+                            aria-label={t("page.subscription-templates.accept")}
+                            placeholder={t("page.subscription-templates.accept")}
+                            value={accept}
+                            onChange={(e) => setAccept(e.target.value)}
+                        />
+                    </>
                 )}
             </div>
             <Button
@@ -107,6 +117,10 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
                         {t("page.subscription-templates.result", {
                             client: result.client,
                             type: result.media_type,
+                        })}
+                        {" · "}
+                        {t("page.subscription-templates.status", {
+                            status: result.status_code,
                         })}
                         {result.matched_rule &&
                             ` · ${t("page.subscription-templates.matched-rule")}: ${result.matched_rule}`}
