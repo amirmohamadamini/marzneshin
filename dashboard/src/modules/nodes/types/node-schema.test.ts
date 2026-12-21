@@ -26,6 +26,8 @@ describe("NodeSchema proxy_url", () => {
         "HTTP://[::1]:3128",
         "socks5://localhost:1",
         "socks5://localhost:65535",
+        // The password is "x:***", not the mask.
+        "socks5://user:x:***@localhost:1080",
     ])("accepts %s", (proxy_url) => {
         expect(valid({ proxy_url })).toBe(true);
     });

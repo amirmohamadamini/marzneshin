@@ -6,7 +6,7 @@ import { z } from "zod";
 // Matches the panel check: scheme://host:port, optionally with user:password before the host
 const PROXY_URL = /^(socks5|socks4|http):\/\/([^@/\s]+@)?(\[[^\]\s]+\]|[^@/\s:[\]]+):(\d{1,5})\/?$/i;
 // The panel shows a saved proxy password as ***.
-const MASKED = /^[a-z0-9]+:\/\/[^@/\s]*:\*\*\*@/i;
+const MASKED = /^[a-z0-9]+:\/\/[^@/\s:]*:\*\*\*@/i;
 
 const validProxyUrl = (v: string) => {
     const port = Number(PROXY_URL.exec(v)?.[4]);
