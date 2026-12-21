@@ -175,7 +175,7 @@ def main(base, head):
     ]
     blocked = set(os.getenv("PRIVACY_TOKEN_HASHES", "").split())
     blocked -= ALLOWED_TOKEN_HASHES
-    if not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in blocked):
+    if not all(re.fullmatch(r"[a-f0-9]{64}", h) for h in blocked):
         raise ValueError
     findings = set()
 
@@ -205,7 +205,7 @@ def main(base, head):
         if any(term in normalized for term in terms) or (
             blocked
             and any(
-                hashlib.sha256(token.encode()).hexdigest() in blocked
+                digest(token) in blocked
                 for token in re.findall(r"[a-z0-9]{4,}(?:\.md)?", normalized)
                 for token in {token, token.removesuffix(".md")}
             )
