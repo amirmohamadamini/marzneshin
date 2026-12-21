@@ -530,3 +530,171 @@ class Signals(unittest.TestCase):
         finally:
             os.close(write)
         self.assertEqual(result.returncode, 1, result.stderr)
+
+
+class FakeSignals:
+    """A private signal table: handlers are installed and delivered here,
+    so the test process keeps its own SIGTERM and SIGHUP handling."""
+
+    SIGTERM, SIGHUP, SIGINT = signal.SIGTERM, signal.SIGHUP, signal.SIGINT
+    SIG_IGN, SIG_DFL = signal.SIG_IGN, signal.SIG_DFL
+
+    def __init__(self):
+        self.table = {}
+
+    def signal(self, sig, handler):
+        previous = self.getsignal(sig)
+        self.table[sig] = handler
+        return previous
+
+    def getsignal(self, sig):
+        return self.table.get(sig, self.SIG_DFL)
+
+    def deliver(self, sig):
+        handler = self.getsignal(sig)
+        if handler == self.SIG_IGN:
+            return
+        if handler == self.SIG_DFL:
+            raise SystemExit(f"killed by {sig}")
+        handler(sig, None)
+
+
+class RecoverySignals(Fixture):
+    """An ordinary failure after the panel stopped, then the session ends
+    while the automatic restore runs."""
+
+    def run_failed_startup(self, deliver_during, sig=signal.SIGHUP):
+        self.signals = FakeSignals()
+        self.startPatch(patch.object(m, "signal", self.signals))
+        for each in (signal.SIGTERM, signal.SIGHUP):
+            self.signals.signal(each, m.interrupt)
+        self.simulate()
+        self.output = []
+        signals = self.signals
+        output = self.output
+
+        class Stream:
+            def write(self, text):
+                output.append(text)
+                if deliver_during == "log" and "The switch failed" in text:
+                    signals.deliver(sig)
+                return len(text)
+
+            def flush(self):
+                pass
+
+        restarts = []
+
+        def dc(*args):
+            if "up" in args:
+                restarts.append(args)
+                if len(restarts) == 1:
+                    raise RuntimeError("startup failed")
+            return ""
+
+        self.dc.side_effect = dc
+        stops = []
+
+        def stop(*args, **kwargs):
+            stops.append(args)
+            if deliver_during == "rollback" and len(stops) == 2:
+                signals.deliver(sig)
+
+        self.startPatch(patch.object(m, "stop", side_effect=stop))
+        # pytest stops on a stray KeyboardInterrupt: capture whatever escapes.
+        try:
+            with patch("sys.stdout", Stream()):
+                m.migrate()
+        except BaseException as error:
+            escaped = error
+        else:
+            escaped = None
+        self.assertIsInstance(escaped, RuntimeError)
+        self.assertEqual(str(escaped), "startup failed")
+        self.restarts = restarts[1:]
+
+    def assert_restored_once(self):
+        self.assertEqual(len(self.restarts), 1)
+        self.assertEqual(self.ready.call_args.args[-1], "old")
+        self.assertFalse(self.current.exists())
+        (folder,) = self.current.parent.glob("switch-*")
+        self.assertTrue((folder / "state.json").exists())
+        text = "".join(self.output)
+        self.assertIn("The switch failed: startup failed", text)
+        self.assertIn("Previous panel restored", text)
+        self.assertNotIn("restore failed", text)
+        # Signal handling outside the restore is unchanged.
+        for each in (signal.SIGTERM, signal.SIGHUP):
+            self.assertIs(self.signals.getsignal(each), m.interrupt)
+
+    def test_first_signal_during_restore_is_ignored(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                self.setUp()
+                self.run_failed_startup("rollback", sig)
+                self.assert_restored_once()
+                self.doCleanups()
+
+    def test_first_signal_during_recovery_logging_is_ignored(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                self.setUp()
+                self.run_failed_startup("log", sig)
+                self.assert_restored_once()
+                self.doCleanups()
+
+    def test_ctrl_c_still_stops_the_restore(self):
+        self.simulate()
+        self.dc.side_effect = [RuntimeError("startup failed")]
+        self.startPatch(
+            patch.object(m, "stop", side_effect=[None, KeyboardInterrupt()])
+        )
+        output = []
+
+        class Stream:
+            def write(self, text):
+                output.append(text)
+
+            def flush(self):
+                pass
+
+        with patch("sys.stdout", Stream()):
+            with self.assertRaisesRegex(RuntimeError, "startup failed"):
+                m.migrate()
+        text = "".join(output)
+        self.assertIn("The switch failed: startup failed", text)
+        self.assertIn("The automatic restore failed: Interrupted.", text)
+        self.assertNotIn("Previous panel restored", text)
+        # Nothing restarted, and the recovery state stays for a retry.
+        self.assertEqual(self.dc.call_count, 1)
+        self.assertTrue(self.current.is_symlink())
+        self.assertTrue((self.current / "rollback.sh").exists())
+
+    def test_restore_failure_keeps_state_and_both_errors(self):
+        self.signals = FakeSignals()
+        self.startPatch(patch.object(m, "signal", self.signals))
+        for each in (signal.SIGTERM, signal.SIGHUP):
+            self.signals.signal(each, m.interrupt)
+        self.simulate()
+        self.dc.side_effect = [
+            RuntimeError("startup failed"),
+            RuntimeError("restart failed"),
+        ]
+        output = []
+
+        class Stream:
+            def write(self, text):
+                output.append(text)
+
+            def flush(self):
+                pass
+
+        with patch("sys.stdout", Stream()):
+            with self.assertRaisesRegex(RuntimeError, "startup failed"):
+                m.migrate()
+        text = "".join(output)
+        self.assertIn("The switch failed: startup failed", text)
+        self.assertIn("The automatic restore failed: restart failed", text)
+        self.assertTrue(self.current.is_symlink())
+        for each in (signal.SIGTERM, signal.SIGHUP):
+            self.assertIs(self.signals.getsignal(each), m.interrupt)
