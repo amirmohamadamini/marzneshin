@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@marzneshin/common/components/ui/button";
 import { Input } from "@marzneshin/common/components/ui/input";
@@ -25,8 +25,22 @@ const languageFor = (mediaType: string) =>
             ? "html"
             : "plaintext";
 
+/** The clients whose output a template of each format builds. */
+const clientsOf: Record<TemplateFormat, string[]> = {
+    xray: ["xray"],
+    "sing-box": ["sing-box"],
+    clash: ["clash", "clash-meta"],
+};
+
+type Draft = { format: TemplateFormat; content: string };
+
 type Props = {
-    draft?: { format: TemplateFormat; content: string };
+    /**
+     * A template draft to preview. null means a draft is being edited but
+     * its current content has not passed the check yet, so no preview can
+     * run; leave it out to preview the saved templates.
+     */
+    draft?: Draft | null;
     host?: HostDraft;
     defaultClient?: PreviewClient;
 };
@@ -38,28 +52,64 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
     const [client, setClient] = useState<PreviewClient>(defaultClient);
     const [userAgent, setUserAgent] = useState("");
     const [accept, setAccept] = useState("");
-    const [result, setResult] = useState<PreviewResult | null>(null);
-    const [errors, setErrors] = useState<LintIssue[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [shown, setShown] = useState<{
+        input: string;
+        result: PreviewResult | null;
+        errors: LintIssue[];
+    } | null>(null);
+    const [loadingFor, setLoadingFor] = useState<string | null>(null);
+    const request = useRef(0);
+
+    // A new format starts from its own client.
+    useEffect(() => setClient(defaultClient), [defaultClient]);
+
+    const body = {
+        username: username.trim(),
+        client,
+        user_agent: client === "auto" ? userAgent : undefined,
+        accept: client === "auto" ? accept : undefined,
+        draft: draft ?? undefined,
+        host,
+    };
+    // Output belongs to the exact inputs it was made for: any change to
+    // the user, client, headers, host or draft hides it, and a late answer
+    // for earlier inputs is dropped.
+    const input = JSON.stringify(body);
+    const current = shown?.input === input ? shown : null;
+    const result = current?.result ?? null;
+    const errors = current?.errors ?? [];
+    const loading = loadingFor === input;
+    const waiting = draft === null;
 
     const run = () => {
-        setLoading(true);
-        setErrors([]);
-        previewSubscription({
-            username: username.trim(),
-            client,
-            user_agent: client === "auto" ? userAgent : undefined,
-            accept: client === "auto" ? accept : undefined,
-            draft,
-            host,
-        })
-            .then(setResult)
-            .catch((e) => {
-                setResult(null);
-                setErrors(issuesFromError(e));
-            })
-            .finally(() => setLoading(false));
+        if (waiting) return;
+        const id = ++request.current;
+        const forInput = input;
+        setLoadingFor(forInput);
+        setShown(null);
+        previewSubscription(body)
+            .then(
+                (value) => ({ input: forInput, result: value, errors: [] }),
+                (e) => ({
+                    input: forInput,
+                    result: null,
+                    errors: issuesFromError(e),
+                }),
+            )
+            .then((next) => {
+                if (id !== request.current) return;
+                setShown(next);
+                setLoadingFor(null);
+            });
     };
+
+    // Whether the chosen client builds its output from this draft. With
+    // User-Agent rules the client is known only from the result.
+    const servedClient = client === "auto" ? result?.client : client;
+    const ignoresDraft =
+        !!draft &&
+        servedClient !== undefined &&
+        !clientsOf[draft.format].includes(servedClient);
 
     return (
         <div className="space-y-2">
@@ -101,11 +151,24 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
                     </>
                 )}
             </div>
+            {waiting && (
+                <p role="status" className="text-sm text-muted-foreground">
+                    {t("page.subscription-templates.preview-needs-check")}
+                </p>
+            )}
+            {ignoresDraft && (
+                <p role="status" className="text-sm text-muted-foreground">
+                    {t("page.subscription-templates.preview-ignores-draft", {
+                        client: servedClient,
+                        format: draft.format,
+                    })}
+                </p>
+            )}
             <Button
                 type="button"
                 variant="secondary"
                 className="w-full"
-                disabled={!username.trim() || loading}
+                disabled={!username.trim() || loading || waiting}
                 onClick={run}
             >
                 {t("page.subscription-templates.preview")}

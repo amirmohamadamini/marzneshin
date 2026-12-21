@@ -15,7 +15,13 @@ vi.mock("@tanstack/react-query", async (original) => ({
 vi.mock("@marzneshin/common/components", () => ({
     SectionWidget: ({ content }: { content: React.ReactNode }) => <div>{content}</div>,
 }));
-vi.mock("./preview-panel", () => ({ PreviewPanel: () => null }));
+const previewProps = vi.hoisted(() => ({ last: undefined as any }));
+vi.mock("./preview-panel", () => ({
+    PreviewPanel: (props: unknown) => {
+        previewProps.last = props;
+        return null;
+    },
+}));
 vi.mock("./code-editor", () => ({
     CodeEditor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
         <textarea aria-label="editor" value={value} onChange={(e) => onChange(e.target.value)} />
@@ -332,5 +338,38 @@ describe("SubscriptionTemplatesWidget create and visits", () => {
         await act(async () => removed.resolve({}));
         expect(templateSelect()).toHaveValue("1");
         expect(editor()).toHaveValue("content 1");
+    });
+});
+
+describe("SubscriptionTemplatesWidget preview", () => {
+    it("previews a draft only once its current content passed lint", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        select("1");
+        // Nothing loaded yet: the saved templates can be previewed.
+        expect(previewProps.last.draft).toBeUndefined();
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        // Lint pending: a draft exists but is not checked.
+        expect(previewProps.last.draft).toBeNull();
+        await passLint();
+        expect(previewProps.last.draft).toEqual({ format: "xray", content: "content 1" });
+        // An edit waits for its own check; a failed check keeps it blocked.
+        fireEvent.change(screen.getByLabelText("editor"), { target: { value: "edited" } });
+        expect(previewProps.last.draft).toBeNull();
+        await waitFor(() => expect(lint.length).toBe(2), { timeout: 2000 });
+        await act(async () => lint[1].reject(new Error("offline")));
+        expect(previewProps.last.draft).toBeNull();
+    });
+
+    it("hands the new format to the preview when switching Xray to Clash", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        expect(previewProps.last.defaultClient).toBe("xray");
+        fireEvent.change(screen.getByLabelText("page.subscription-templates.format"), {
+            target: { value: "clash" },
+        });
+        expect(previewProps.last.defaultClient).toBe("clash");
+        expect(previewProps.last.draft?.format).not.toBe("xray");
+        // The Clash built-in loads and waits for its own check.
+        await waitFor(() => expect(screen.getByLabelText("editor")).toHaveValue("builtin"));
+        expect(previewProps.last.draft).toBeNull();
     });
 });

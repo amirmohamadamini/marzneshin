@@ -262,7 +262,16 @@ export const SubscriptionTemplatesWidget = () => {
                         {t("page.subscription-templates.preview-title")}
                     </h4>
                     <PreviewPanel
-                        draft={lint.passed ? { format, content } : undefined}
+                        draft={
+                            // Preview an open draft only once its current
+                            // content passed the check; with no draft open,
+                            // preview the saved templates.
+                            draft
+                                ? lint.passed
+                                    ? { format, content }
+                                    : null
+                                : undefined
+                        }
                         defaultClient={format}
                     />
                 </div>
