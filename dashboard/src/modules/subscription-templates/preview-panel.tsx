@@ -71,10 +71,17 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
         draft: draft ?? undefined,
         host,
     };
-    // Output belongs to the exact inputs it was made for: any change to
-    // the user, client, headers, host or draft hides it, and a late answer
-    // for earlier inputs is dropped.
-    const input = JSON.stringify(body);
+    // Output belongs to one stretch of unchanged inputs. Any change to the
+    // user, client, headers, host or draft (including an open draft that
+    // is not checked yet, kept apart from no draft) ends it: the output,
+    // errors and loading state are dropped and every pending answer is
+    // ignored, so going back to earlier inputs needs a fresh preview.
+    const input = JSON.stringify({ ...body, draft });
+    useEffect(() => {
+        request.current++;
+        setShown(null);
+        setLoadingFor(null);
+    }, [input]);
     const current = shown?.input === input ? shown : null;
     const result = current?.result ?? null;
     const errors = current?.errors ?? [];
