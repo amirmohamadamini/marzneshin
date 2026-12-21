@@ -345,8 +345,9 @@ describe("SubscriptionTemplatesWidget preview", () => {
     it("previews a draft only once its current content passed lint", async () => {
         render(<SubscriptionTemplatesWidget />);
         select("1");
-        // Nothing loaded yet: the saved templates can be previewed.
-        expect(previewProps.last.draft).toBeUndefined();
+        // Still loading: the open template has no checked content yet, so
+        // the saved templates are not previewed in its place.
+        expect(previewProps.last.draft).toBeNull();
         await act(async () => pending[1][0].resolve(tpl(1)));
         // Lint pending: a draft exists but is not checked.
         expect(previewProps.last.draft).toBeNull();
@@ -357,6 +358,17 @@ describe("SubscriptionTemplatesWidget preview", () => {
         expect(previewProps.last.draft).toBeNull();
         await waitFor(() => expect(lint.length).toBe(2), { timeout: 2000 });
         await act(async () => lint[1].reject(new Error("offline")));
+        expect(previewProps.last.draft).toBeNull();
+    });
+
+    it("blocks the preview on start and when a template fails to load", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        // The built-in for New is loading: no saved-template preview.
+        expect(previewProps.last.draft).toBeNull();
+        await waitFor(() => expect(screen.getByLabelText("editor")).toHaveValue("builtin"));
+        select("1");
+        await act(async () => pending[1][0].reject(new Error("offline")));
+        expect(screen.getByText("page.subscription-templates.load-failed")).toBeInTheDocument();
         expect(previewProps.last.draft).toBeNull();
     });
 

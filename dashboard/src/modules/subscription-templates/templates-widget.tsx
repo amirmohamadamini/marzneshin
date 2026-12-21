@@ -263,14 +263,12 @@ export const SubscriptionTemplatesWidget = () => {
                     </h4>
                     <PreviewPanel
                         draft={
-                            // Preview an open draft only once its current
-                            // content passed the check; with no draft open,
-                            // preview the saved templates.
-                            draft
-                                ? lint.passed
-                                    ? { format, content }
-                                    : null
-                                : undefined
+                            // A template is always open here: preview it
+                            // only once its current content passed the
+                            // check. While it loads, or if it failed to
+                            // load, block the preview instead of showing
+                            // the saved templates in its place.
+                            draft && lint.passed ? { format, content } : null
                         }
                         defaultClient={format}
                     />
