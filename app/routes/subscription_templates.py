@@ -1,8 +1,9 @@
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.db import crud
 from app.db.models import (
@@ -92,6 +93,14 @@ def _lock_defaults(db):
         raise RuntimeError("The settings row is missing")
 
 
+def _reload(db, template: SubscriptionTemplate):
+    """Read the saved row back; 404 if another request deleted it since."""
+    try:
+        db.refresh(template)
+    except InvalidRequestError:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+
+
 def _commit(db, template: SubscriptionTemplate, make_default: bool):
     """Save a template. When this request makes it the default, unset the
     other defaults of its format in the same transaction."""
@@ -109,6 +118,10 @@ def _commit(db, template: SubscriptionTemplate, make_default: bool):
         raise HTTPException(
             status_code=409, detail="A template with this name already exists"
         )
+    except StaleDataError:
+        # Another request deleted the template after it was read.
+        db.rollback()
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
 
 
 @router.get("", response_model=list[SubscriptionTemplateSummary])
@@ -130,7 +143,7 @@ def create_template(new: SubscriptionTemplateCreate, db: DBDep):
     )
     db.add(template)
     _commit(db, template, new.is_default)
-    db.refresh(template)
+    _reload(db, template)
     return _response(db, template)
 
 
@@ -336,7 +349,9 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
     if modify.is_default:
         # Lock before reading, so the read sees the latest defaults.
         _lock_defaults(db)
-    template = db.get(SubscriptionTemplate, id)
+    # Lock the row too, so a concurrent delete either finishes first (404)
+    # or waits for this update.
+    template = db.get(SubscriptionTemplate, id, with_for_update=True)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     if modify.content is not None:
@@ -347,13 +362,13 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
     if modify.is_default is not None:
         template.is_default = modify.is_default
     _commit(db, template, modify.is_default is True)
-    db.refresh(template)
+    _reload(db, template)
     return _response(db, template)
 
 
 @router.delete("/{id}")
 def delete_template(id: int, db: DBDep):
-    template = db.get(SubscriptionTemplate, id)
+    template = db.get(SubscriptionTemplate, id, with_for_update=True)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     # Not every database enforces ON DELETE SET NULL (SQLite without the

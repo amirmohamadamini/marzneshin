@@ -292,3 +292,45 @@ def test_missing_settings_row_refuses_default_change(session):
         with session() as db:
             db.add(Settings(**values))
             db.commit()
+
+
+def delete(factory, id):
+    with factory() as db:
+        return routes.delete_template(id, db)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"is_default": True}, {"name": "renamed"}],
+    ids=["make-default", "rename"],
+)
+def test_update_of_concurrently_deleted_template_is_404(
+    session, monkeypatch, changes
+):
+    """A delete racing an update of the same template never causes a server
+    error: the update answers 404 (SQLite, where the delete wins) or
+    finishes first and the delete then removes it (row-locking databases;
+    a late reload of the deleted row also answers 404). Either way the data
+    matches running them one after the other."""
+    create(session, "kept")
+    target = create(session, "target", default=False)
+    outcome = []
+
+    def update_target():
+        try:
+            update(session, target, content=XRAY + " ", **changes)
+        except HTTPException as error:
+            outcome.append(error.status_code)
+
+    paused_first_change(
+        monkeypatch,
+        update_target,
+        lambda: delete(session, target),
+        hook="_require_valid",
+    )
+    assert outcome in ([404], [])
+    assert names(session) == ["kept"]
+    # Either the update never applied, or it made the deleted template the
+    # default before the delete ran, so the built-in template applies.
+    allowed = (["kept"], []) if "is_default" in changes else (["kept"],)
+    assert defaults(session) in allowed
