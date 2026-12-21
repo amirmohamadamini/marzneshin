@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import * as api from "./api";
 import { SubscriptionTemplatesWidget } from "./templates-widget";
 
@@ -14,12 +15,24 @@ vi.mock("@tanstack/react-query", async (original) => ({
 vi.mock("@marzneshin/common/components", () => ({
     SectionWidget: ({ content }: { content: React.ReactNode }) => <div>{content}</div>,
 }));
-vi.mock("./preview-panel", () => ({ PreviewPanel: () => null }));
+const previewProps = vi.hoisted(() => ({ last: undefined as any }));
+vi.mock("./preview-panel", () => ({
+    PreviewPanel: (props: unknown) => {
+        previewProps.last = props;
+        return null;
+    },
+}));
 vi.mock("./code-editor", () => ({
     CodeEditor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
         <textarea aria-label="editor" value={value} onChange={(e) => onChange(e.target.value)} />
     ),
-    IssueList: () => null,
+    IssueList: ({ issues }: { issues: { message: string }[] }) => (
+        <ul aria-label="issues">
+            {issues.map((issue, i) => (
+                <li key={i}>{issue.message}</li>
+            ))}
+        </ul>
+    ),
 }));
 vi.mock("./api", async (original) => ({
     ...(await original<typeof import("./api")>()),
@@ -27,6 +40,8 @@ vi.mock("./api", async (original) => ({
         data: [
             { id: 1, name: "A", format: "xray", is_default: false },
             { id: 2, name: "B", format: "xray", is_default: false },
+            // Listed so the select can show it once created.
+            { id: 9, name: "N", format: "xray", is_default: false },
         ],
     }),
     fetchTemplate: vi.fn(),
@@ -105,9 +120,8 @@ describe("SubscriptionTemplatesWidget", () => {
         await passLint();
         fireEvent.click(save());
         await waitFor(() => expect(api.updateTemplate).toHaveBeenCalledTimes(1));
-        expect(api.updateTemplate).toHaveBeenCalledWith(2, {
-            name: "B", content: "content 2", is_default: false,
-        });
+        // Nothing was edited in B, and nothing from A is sent.
+        expect(api.updateTemplate).toHaveBeenCalledWith(2, {});
     });
 
     it("keeps save disabled until edited content passes lint", async () => {
@@ -201,5 +215,161 @@ describe("SubscriptionTemplatesWidget after review", () => {
         answered = 1;
         await passLint();
         expect(save()).toBeEnabled();
+    });
+});
+
+describe("SubscriptionTemplatesWidget create and visits", () => {
+    const editor = () => screen.getByLabelText("editor");
+    const templateSelect = () =>
+        screen.getByLabelText("page.subscription-templates.template");
+    const type = (value: string) => fireEvent.change(editor(), { target: { value } });
+    const created = (content: string) =>
+        ({ id: 9, name: "N", format: "xray", is_default: false, content, host_ids: [] }) as any;
+
+    /** Open New with the built-in loaded, named and passing lint. */
+    const openNew = async () => {
+        render(<SubscriptionTemplatesWidget />);
+        await waitFor(() => expect(editor()).toHaveValue("builtin"));
+        fireEvent.change(screen.getByLabelText("name"), { target: { value: "N" } });
+        await passLint();
+        expect(save()).toBeEnabled();
+    };
+
+    it("keeps typing done after submit on the created template", async () => {
+        const post = later<any>();
+        vi.mocked(api.createTemplate).mockReturnValue(post.promise);
+        await openNew();
+        fireEvent.click(save());
+        type("typed after submit");
+        await act(async () => post.resolve(created("builtin")));
+        expect(templateSelect()).toHaveValue("9");
+        expect(editor()).toHaveValue("typed after submit");
+        // The created template is not loaded again over the newer edit.
+        expect(api.fetchTemplate).not.toHaveBeenCalled();
+        await passLint();
+        fireEvent.click(save());
+        await waitFor(() => expect(api.updateTemplate).toHaveBeenCalledTimes(1));
+        expect(api.updateTemplate).toHaveBeenCalledWith(9, { content: "typed after submit" });
+    });
+
+    it("does not take over a later visit to New (New, B, New)", async () => {
+        const post = later<any>();
+        vi.mocked(api.createTemplate).mockReturnValue(post.promise);
+        await openNew();
+        fireEvent.click(save());
+        select("2");
+        select("new");
+        await waitFor(() => expect(editor()).toHaveValue("builtin"));
+        type("a second new one");
+        await act(async () => post.resolve(created("builtin")));
+        expect(templateSelect()).toHaveValue("new");
+        expect(editor()).toHaveValue("a second new one");
+        expect(toast.success).toHaveBeenCalled();
+    });
+
+    it("shows a failed create of an earlier visit as a toast only", async () => {
+        const post = later<any>();
+        vi.mocked(api.createTemplate).mockReturnValue(post.promise);
+        await openNew();
+        fireEvent.click(save());
+        select("2");
+        select("new");
+        await waitFor(() => expect(editor()).toHaveValue("builtin"));
+        await act(async () => post.reject(new Error("name taken")));
+        expect(screen.queryByText("name taken")).toBeNull();
+        expect(toast.error).toHaveBeenCalledWith("name taken");
+    });
+
+    it("shows a failed save in the same visit next to the editor", async () => {
+        vi.mocked(api.createTemplate).mockRejectedValue(new Error("name taken"));
+        await openNew();
+        fireEvent.click(save());
+        expect(await screen.findByText("name taken")).toBeInTheDocument();
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("applies a built-in load that finishes after the create", async () => {
+        const post = later<any>();
+        const builtin = later<any>();
+        vi.mocked(api.createTemplate).mockReturnValue(post.promise);
+        await openNew();
+        vi.mocked(api.fetchBuiltin).mockReturnValueOnce(builtin.promise);
+        type("custom");
+        await passLint();
+        fireEvent.click(screen.getByRole("button", { name: "page.subscription-templates.load-builtin" }));
+        fireEvent.click(save());
+        await act(async () => post.resolve(created("custom")));
+        expect(templateSelect()).toHaveValue("9");
+        await act(async () => builtin.resolve({ source: "builtin", content: "builtin again" }));
+        expect(editor()).toHaveValue("builtin again");
+        await passLint();
+        fireEvent.click(save());
+        await waitFor(() => expect(api.updateTemplate).toHaveBeenCalledTimes(1));
+        expect(api.updateTemplate).toHaveBeenCalledWith(9, { content: "builtin again" });
+    });
+
+    it("keeps a later visit to the same template after a late save error", async () => {
+        const put = later<any>();
+        vi.mocked(api.updateTemplate).mockReturnValue(put.promise);
+        render(<SubscriptionTemplatesWidget />);
+        select("1");
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        await passLint();
+        fireEvent.click(save());
+        select("2");
+        select("1");
+        await act(async () => pending[1][1].resolve(tpl(1)));
+        await act(async () => put.reject(new Error("conflict")));
+        expect(screen.queryByText("conflict")).toBeNull();
+        expect(toast.error).toHaveBeenCalledWith("conflict");
+        expect(templateSelect()).toHaveValue("1");
+    });
+
+    it("keeps a later visit to the same template after a late delete", async () => {
+        const removed = later<any>();
+        vi.mocked(api.deleteTemplate).mockReturnValue(removed.promise);
+        render(<SubscriptionTemplatesWidget />);
+        select("1");
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        fireEvent.click(screen.getByRole("button", { name: "delete" }));
+        select("2");
+        select("1");
+        await act(async () => pending[1][1].resolve(tpl(1)));
+        await act(async () => removed.resolve({}));
+        expect(templateSelect()).toHaveValue("1");
+        expect(editor()).toHaveValue("content 1");
+    });
+});
+
+describe("SubscriptionTemplatesWidget preview", () => {
+    it("previews a draft only once its current content passed lint", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        select("1");
+        // Nothing loaded yet: the saved templates can be previewed.
+        expect(previewProps.last.draft).toBeUndefined();
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        // Lint pending: a draft exists but is not checked.
+        expect(previewProps.last.draft).toBeNull();
+        await passLint();
+        expect(previewProps.last.draft).toEqual({ format: "xray", content: "content 1" });
+        // An edit waits for its own check; a failed check keeps it blocked.
+        fireEvent.change(screen.getByLabelText("editor"), { target: { value: "edited" } });
+        expect(previewProps.last.draft).toBeNull();
+        await waitFor(() => expect(lint.length).toBe(2), { timeout: 2000 });
+        await act(async () => lint[1].reject(new Error("offline")));
+        expect(previewProps.last.draft).toBeNull();
+    });
+
+    it("hands the new format to the preview when switching Xray to Clash", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        expect(previewProps.last.defaultClient).toBe("xray");
+        fireEvent.change(screen.getByLabelText("page.subscription-templates.format"), {
+            target: { value: "clash" },
+        });
+        expect(previewProps.last.defaultClient).toBe("clash");
+        expect(previewProps.last.draft?.format).not.toBe("xray");
+        // The Clash built-in loads and waits for its own check.
+        await waitFor(() => expect(screen.getByLabelText("editor")).toHaveValue("builtin"));
+        expect(previewProps.last.draft).toBeNull();
     });
 });

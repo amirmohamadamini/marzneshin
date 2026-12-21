@@ -456,16 +456,24 @@ def migrate():
         database.check(db.TARGET)
         cli.apply(folder)
     except BaseException as error:
-        say(
-            f"\nThe switch failed: {describe(error)}\n"
-            "Restoring the previous panel automatically…"
-        )
+        # Shield the restore before anything else, even the log line: a
+        # hangup or stop request (logind sends SIGTERM, then SIGHUP) must not
+        # abort it. Ctrl+C (SIGINT) still stops it for an operator.
+        saved = shield()
         try:
-            rollback()
-        except BaseException as failure:
-            # Keep the original failure as the error to report; the restore
-            # failure is shown on its own and the recovery state stays.
-            say(f"The automatic restore failed: {describe(failure)}")
+            say(
+                f"\nThe switch failed: {describe(error)}\n"
+                "Restoring the previous panel automatically…"
+            )
+            try:
+                rollback()
+            except BaseException as failure:
+                # Keep the original failure as the error to report; the
+                # restore failure is shown on its own and the recovery
+                # state stays.
+                say(f"The automatic restore failed: {describe(failure)}")
+        finally:
+            unshield(saved)
         raise error
     say(
         "\nDone. The panel now runs v0.8.2.\n"
@@ -475,6 +483,21 @@ def migrate():
         + f"  Undo:     sudo bash {CURRENT / 'rollback.sh'}\n"
         f"  Backup:   {folder}"
     )
+
+
+SHIELDED = (signal.SIGTERM, signal.SIGHUP)
+
+
+def shield():
+    """Ignore hangup and stop requests; return the handlers to put back."""
+    return {sig: signal.signal(sig, signal.SIG_IGN) for sig in SHIELDED}
+
+
+def unshield(saved):
+    for sig, handler in saved.items():
+        # None means a handler not set from Python: leave SIG_IGN then.
+        if handler is not None:
+            signal.signal(sig, handler)
 
 
 def interrupt(*_):

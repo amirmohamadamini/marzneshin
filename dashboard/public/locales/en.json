@@ -526,6 +526,8 @@
       "by-user-agent": "By User-Agent rules",
       "user-agent": "User-Agent",
       "preview": "Preview",
+      "preview-needs-check": "The preview uses your edited template once it passes the check above.",
+      "preview-ignores-draft": "The {{client}} client does not use the {{format}} template, so this preview shows its saved output, not your draft.",
       "result": "Client type: {{client}}, content type: {{type}}",
       "matched-rule": "Matched rule",
       "override-help": "This JSON is merged into the generated entry for this host only. Objects merge key by key, null removes a key, and other values replace. These keys are set by the panel and ignored: {{locked}}.",

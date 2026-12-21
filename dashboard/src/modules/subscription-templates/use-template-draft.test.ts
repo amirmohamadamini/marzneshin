@@ -79,11 +79,8 @@ describe("useTemplateDraft", () => {
             hook.result.current.save();
         });
         expect(api.updateTemplate).toHaveBeenCalledTimes(1);
-        expect(api.updateTemplate).toHaveBeenCalledWith(2, {
-            name: "T2",
-            content: "content of 2",
-            is_default: false,
-        });
+        // Nothing was edited in B, and nothing from A is sent.
+        expect(api.updateTemplate).toHaveBeenCalledWith(2, {});
     });
 
     it("ignores an older response that arrives after a newer one", async () => {
@@ -162,11 +159,8 @@ describe("useTemplateDraft", () => {
         await act(async () => {
             hook.result.current.save();
         });
-        expect(api.updateTemplate).toHaveBeenCalledWith(2, {
-            name: "T2",
-            content: "content of 2",
-            is_default: false,
-        });
+        // Nothing was edited in B, and nothing from A is sent.
+        expect(api.updateTemplate).toHaveBeenCalledWith(2, {});
     });
 
     it("reports a failed built-in load without discarding the draft", async () => {
@@ -194,5 +188,131 @@ describe("useTemplateDraft", () => {
             expect(hook.result.current.draft?.content).toBe("builtin xray"),
         );
         expect(hook.result.current.draft?.name).toBe("T1");
+    });
+});
+
+describe("useTemplateDraft partial updates", () => {
+    // One stored template shared by two browser tabs.
+    let stored: api.Template;
+    const sent: Array<Record<string, unknown>> = [];
+
+    beforeEach(() => {
+        sent.length = 0;
+        stored = {
+            id: 5,
+            name: "T5",
+            format: "xray",
+            is_default: false,
+            content: "stored",
+            host_ids: [],
+            updated_at: "",
+        };
+        vi.mocked(api.fetchTemplate).mockImplementation(async () => ({ ...stored }));
+        vi.mocked(api.updateTemplate).mockImplementation(async (_id, body) => {
+            sent.push(body);
+            if (body.name !== undefined) stored.name = body.name;
+            if (body.content !== undefined) stored.content = body.content;
+            if (body.is_default !== undefined) stored.is_default = body.is_default;
+            return { ...stored };
+        });
+    });
+
+    const tab = async () => {
+        const hook = setup("5");
+        await waitFor(() => expect(hook.result.current.draft).not.toBeNull());
+        return hook;
+    };
+    const saveIn = (hook: Awaited<ReturnType<typeof tab>>) =>
+        act(async () => {
+            const saving = hook.result.current.save()!;
+            saving.settle(await saving.request);
+        });
+
+    it("keeps a default set in another tab when this tab saves only content", async () => {
+        const a = await tab();
+        const b = await tab();
+
+        // A turns the default on; B, loaded before that, edits content only.
+        act(() => a.result.current.edit({ isDefault: true }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ is_default: true });
+        act(() => b.result.current.edit({ content: "from B" }));
+        await saveIn(b);
+        expect(sent.at(-1)).toEqual({ content: "from B" });
+        expect(stored.is_default).toBe(true);
+        // B now shows the stored default and keeps its own content.
+        expect(b.result.current.draft?.isDefault).toBe(true);
+        expect(b.result.current.draft?.content).toBe("from B");
+
+        // The other direction: B turns it off, A saves only content.
+        act(() => b.result.current.edit({ isDefault: false }));
+        await saveIn(b);
+        expect(sent.at(-1)).toEqual({ is_default: false });
+        act(() => a.result.current.edit({ content: "from A" }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ content: "from A" });
+        expect(stored.is_default).toBe(false);
+        expect(a.result.current.draft?.isDefault).toBe(false);
+
+        // Intentional toggles still go through, in both directions.
+        act(() => a.result.current.edit({ isDefault: true }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ is_default: true });
+        act(() => a.result.current.edit({ isDefault: false }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ is_default: false });
+        expect(stored.is_default).toBe(false);
+    });
+
+    it("sends nothing it did not change", async () => {
+        const a = await tab();
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({});
+        act(() => a.result.current.edit({ name: "Renamed" }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ name: "Renamed" });
+        // Back to the saved value: nothing to send.
+        act(() => a.result.current.edit({ content: "x" }));
+        act(() => a.result.current.edit({ content: "stored" }));
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({});
+    });
+
+    it("keeps edits made while a save was on its way", async () => {
+        const a = await tab();
+        const reply = deferred<api.Template>();
+        vi.mocked(api.updateTemplate).mockImplementationOnce((_id, body) => {
+            sent.push(body);
+            return reply.promise;
+        });
+        act(() => a.result.current.edit({ content: "first" }));
+        let saving: ReturnType<typeof a.result.current.save>;
+        act(() => {
+            saving = a.result.current.save();
+        });
+        act(() => a.result.current.edit({ content: "second" }));
+        await act(async () => {
+            reply.resolve({ ...stored, content: "first" });
+            expect(saving!.settle(await saving!.request)).toBe(true);
+        });
+        expect(a.result.current.draft?.content).toBe("second");
+        expect(a.result.current.draft?.base.content).toBe("first");
+        await saveIn(a);
+        expect(sent.at(-1)).toEqual({ content: "second" });
+    });
+
+    it("still creates a new template with every field", async () => {
+        const hook = setup(NEW);
+        await resolveBuiltin("xray");
+        act(() => hook.result.current.edit({ name: "N", isDefault: false }));
+        await act(async () => {
+            await hook.result.current.save()?.request;
+        });
+        expect(api.createTemplate).toHaveBeenCalledWith({
+            name: "N",
+            format: "xray",
+            content: "builtin xray",
+            is_default: false,
+        });
     });
 });
