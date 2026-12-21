@@ -2,6 +2,8 @@
 
 import json
 import os
+import signal
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -492,3 +494,39 @@ class Report(unittest.TestCase):
             "sys.stdout", BrokenStream("write")
         ):
             self.assertEqual(m.report(RuntimeError("x"), []), 1)
+
+
+class Signals(unittest.TestCase):
+    def test_hangup_or_stop_cannot_interrupt_the_restore(self):
+        """logind sends SIGTERM and then SIGHUP when a session ends: the
+        second signal must not abort the automatic restore."""
+        saved = {
+            sig: signal.getsignal(sig)
+            for sig in (signal.SIGTERM, signal.SIGHUP)
+        }
+        self.addCleanup(
+            lambda: [signal.signal(s, h) for s, h in saved.items()]
+        )
+        with self.assertRaises(KeyboardInterrupt):
+            m.interrupt(signal.SIGTERM, None)
+        for sig in saved:
+            self.assertEqual(signal.getsignal(sig), signal.SIG_IGN)
+
+    def test_broken_stdout_keeps_exit_code(self):
+        # Not root, so main() fails early with exit code 1 after printing.
+        script = (
+            "import os, runpy, sys; os.geteuid = lambda: 1000; "
+            f"runpy.run_path({str(Path(m.__file__))!r}, run_name='__main__')"
+        )
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", script],
+                stdout=write,
+                stderr=subprocess.PIPE,
+                timeout=30,
+            )
+        finally:
+            os.close(write)
+        self.assertEqual(result.returncode, 1, result.stderr)

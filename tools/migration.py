@@ -478,6 +478,11 @@ def migrate():
 
 
 def interrupt(*_):
+    # A hangup or stop request is final (logind sends SIGTERM and then
+    # SIGHUP): ignore further ones so the automatic restore can finish.
+    # Ctrl+C still works for an operator at the terminal.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
     raise KeyboardInterrupt
 
 
@@ -589,4 +594,14 @@ if __name__ == "__main__":
     os.umask(0o077)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
-    sys.exit(main(sys.argv[1:]))
+    code = main(sys.argv[1:])
+    try:
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        # The terminal is gone: drop the unprinted text so the exit flush
+        # cannot fail and replace the exit code with 120.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
+    sys.exit(code)
