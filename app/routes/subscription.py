@@ -35,9 +35,18 @@ config_mimetype = defaultdict(
 )
 
 
-def media_type(client: str) -> str:
-    """The media type a subscription response has for a client format."""
-    return config_mimetype[client]
+def render_subscription(db_user, user, settings, client, **options) -> str:
+    """The subscription body for a client format, base64-links included."""
+    options.setdefault("shuffle", settings.shuffle_configs)
+    return generate_subscription(
+        user=db_user,
+        config_format="links" if client == "base64-links" else client,
+        as_base64=client == "base64-links",
+        use_placeholder=not user.is_active
+        and settings.placeholder_if_disabled,
+        placeholder_remark=settings.placeholder_remark,
+        **options,
+    )
 
 
 def resolve_client(
@@ -120,18 +129,10 @@ def user_subscription(
     if client is None:
         return None
 
-    conf = generate_subscription(
-        user=db_user,
-        config_format="links" if client == "base64-links" else client,
-        as_base64=client == "base64-links",
-        use_placeholder=not user.is_active
-        and subscription_settings.placeholder_if_disabled,
-        placeholder_remark=subscription_settings.placeholder_remark,
-        shuffle=subscription_settings.shuffle_configs,
-    )
+    conf = render_subscription(db_user, user, subscription_settings, client)
     return Response(
         content=conf,
-        media_type=media_type(client),
+        media_type=config_mimetype[client],
         headers=subscription_headers(
             user, subscription_settings, str(request.url)
         ),
@@ -156,16 +157,6 @@ def user_get_usage(
     )
 
 
-client_type_mime_type = {
-    "sing-box": "application/json",
-    "clash-meta": "text/yaml",
-    "clash": "text/yaml",
-    "xray": "application/json",
-    "v2ray": "text/plain",
-    "links": "text/plain",
-}
-
-
 @router.get("/{username}/{key}/{client_type}")
 def user_subscription_with_client_type(
     db: DBDep,
@@ -185,21 +176,13 @@ def user_subscription_with_client_type(
         db.query(Settings.subscription).first()[0]
     )
 
-    response_headers = subscription_headers(
-        user, subscription_settings, str(request.url)
-    )
-
-    conf = generate_subscription(
-        user=db_user,
-        config_format="links" if client_type == "v2ray" else client_type,
-        as_base64=client_type == "v2ray",
-        use_placeholder=not user.is_active
-        and subscription_settings.placeholder_if_disabled,
-        placeholder_remark=subscription_settings.placeholder_remark,
-        shuffle=subscription_settings.shuffle_configs,
-    )
+    client = "base64-links" if client_type == "v2ray" else client_type
     return Response(
-        content=conf,
-        media_type=client_type_mime_type[client_type],
-        headers=response_headers,
+        content=render_subscription(
+            db_user, user, subscription_settings, client
+        ),
+        media_type=config_mimetype[client],
+        headers=subscription_headers(
+            user, subscription_settings, str(request.url)
+        ),
     )

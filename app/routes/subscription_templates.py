@@ -30,13 +30,13 @@ from app.models.subscription_template import (
 )
 from app.models.user import UserResponse
 from app.routes.subscription import (
-    media_type,
+    config_mimetype,
+    render_subscription,
     resolve_client,
     subscription_headers,
 )
 from app.utils.share import (
     create_config,
-    generate_subscription,
     generate_subscription_template,
     setup_format_variables,
 )
@@ -212,7 +212,7 @@ def preview(request: PreviewRequest, db: DBDep):
             return PreviewResponse(
                 client=client,
                 matched_rule=matched,
-                media_type=media_type(client),
+                media_type=config_mimetype[client],
                 headers={},
                 body=generate_subscription_template(db_user, settings),
                 note=(
@@ -223,13 +223,11 @@ def preview(request: PreviewRequest, db: DBDep):
                 ),
             )
 
-    body = generate_subscription(
-        user=db_user,
-        config_format="links" if client == "base64-links" else client,
-        as_base64=client == "base64-links",
-        use_placeholder=not user.is_active
-        and settings.placeholder_if_disabled,
-        placeholder_remark=settings.placeholder_remark,
+    body = render_subscription(
+        db_user,
+        user,
+        settings,
+        client,
         shuffle=False,
         draft_template=(request.draft.model_dump() if request.draft else None),
         host_draft=host_draft,
@@ -237,7 +235,7 @@ def preview(request: PreviewRequest, db: DBDep):
     return PreviewResponse(
         client=client,
         matched_rule=matched,
-        media_type=media_type(client),
+        media_type=config_mimetype[client],
         headers=subscription_headers(user, settings, user.subscription_url),
         body=body,
         note=(
