@@ -540,7 +540,9 @@
       "host-section": "Client templates",
       "loading": "Loading the template…",
       "load-failed": "Could not load the template. Check the connection and try again.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "lint-failed": "Could not check the template, so it cannot be saved yet.",
+      "lint-retry": "Check again"
     }
   },
   "events": {

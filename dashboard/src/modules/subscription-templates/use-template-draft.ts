@@ -18,9 +18,6 @@ export type Draft = {
     content: string;
 };
 
-export const draftKey = (format: TemplateFormat, selected: string) =>
-    `${format}:${selected}`;
-
 /**
  * The editable template for one format and selection.
  *
@@ -32,7 +29,7 @@ export const draftKey = (format: TemplateFormat, selected: string) =>
  * that was loaded for the current selection.
  */
 export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
-    const key = draftKey(format, selected);
+    const key = `${format}:${selected}`;
     const [draft, setDraft] = useState<Draft | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     const request = useRef(0);
@@ -62,6 +59,9 @@ export const useTemplateDraft = (format: TemplateFormat, selected: string) => {
 
     const load = useCallback(() => {
         setFailed(null);
+        // Forget the previous draft, so going back to an earlier selection
+        // waits for its own fresh copy instead of showing old edits.
+        setDraft(null);
         if (selected === NEW) {
             track(
                 fetchBuiltin(format),

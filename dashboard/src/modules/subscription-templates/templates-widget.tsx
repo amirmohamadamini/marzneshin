@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -38,6 +38,11 @@ export const SubscriptionTemplatesWidget = () => {
     const [selected, setSelectedState] = useState<string>(NEW);
     const [saveIssues, setSaveIssues] = useState<LintIssue[]>([]);
     const [saving, setSaving] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const busy = useRef(false);
+    // A late save or delete must not act on a selection made since.
+    const selection = useRef("");
+    selection.current = `${format}:${selected}`;
     const editor = useTemplateDraft(format, selected);
     const { draft } = editor;
     const name = draft?.name ?? "";
@@ -66,27 +71,42 @@ export const SubscriptionTemplatesWidget = () => {
         queryClient.invalidateQueries({ queryKey: templatesQueryKey });
 
     const save = () => {
+        if (busy.current) return;
         const request = editor.save();
         if (!request) return;
+        const started = selection.current;
+        busy.current = true;
         setSaving(true);
         setSaveIssues([]);
         request
             .then((tpl) => {
                 toast.success(t("page.subscription-templates.saved", { name: tpl.name }));
                 refresh();
-                setSelected(String(tpl.id));
+                if (selection.current === started) setSelected(String(tpl.id));
             })
-            .catch((e) => setSaveIssues(issuesFromError(e)))
-            .finally(() => setSaving(false));
+            .catch((e) => {
+                const issues = issuesFromError(e);
+                if (selection.current === started) setSaveIssues(issues);
+                else toast.error(issues[0].message);
+            })
+            .finally(() => {
+                busy.current = false;
+                setSaving(false);
+            });
     };
 
     const remove = () => {
-        if (selected === NEW) return;
-        deleteTemplate(Number(selected)).then(() => {
-            toast.success(t("page.subscription-templates.deleted", { name }));
-            refresh();
-            setSelected(NEW);
-        });
+        if (selected === NEW || deleting) return;
+        const started = selection.current;
+        setDeleting(true);
+        deleteTemplate(Number(selected))
+            .then(() => {
+                toast.success(t("page.subscription-templates.deleted", { name }));
+                refresh();
+                if (selection.current === started) setSelected(NEW);
+            })
+            .catch((e) => toast.error(issuesFromError(e)[0].message))
+            .finally(() => setDeleting(false));
     };
 
     return (
@@ -175,7 +195,7 @@ export const SubscriptionTemplatesWidget = () => {
                         </div>
                     )}
                     {editor.loading && (
-                        <p className="text-sm text-muted-foreground">
+                        <p role="status" className="text-sm text-muted-foreground">
                             {t("page.subscription-templates.loading")}
                         </p>
                     )}
@@ -191,6 +211,24 @@ export const SubscriptionTemplatesWidget = () => {
                         />
                     )}
                     <IssueList issues={issues} />
+                    {lint.failed && (
+                        <div
+                            role="alert"
+                            className="flex flex-wrap items-center gap-3 text-sm"
+                        >
+                            <span className="flex-1">
+                                {t("page.subscription-templates.lint-failed")}
+                            </span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={lint.retry}
+                            >
+                                {t("page.subscription-templates.lint-retry")}
+                            </Button>
+                        </div>
+                    )}
                     <div className="flex flex-wrap gap-2">
                         <Button
                             type="button"
@@ -211,7 +249,12 @@ export const SubscriptionTemplatesWidget = () => {
                             {t("page.subscription-templates.load-builtin")}
                         </Button>
                         {selected !== NEW && (
-                            <Button type="button" variant="destructive" onClick={remove}>
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                disabled={deleting}
+                                onClick={remove}
+                            >
                                 {t("delete")}
                             </Button>
                         )}

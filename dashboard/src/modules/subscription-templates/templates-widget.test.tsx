@@ -34,6 +34,7 @@ vi.mock("./api", async (original) => ({
     lintTemplate: vi.fn(),
     updateTemplate: vi.fn(),
     createTemplate: vi.fn(),
+    deleteTemplate: vi.fn(),
 }));
 
 const later = <T,>() => {
@@ -129,5 +130,76 @@ describe("SubscriptionTemplatesWidget", () => {
         fireEvent.click(screen.getByRole("button", { name: "page.subscription-templates.retry" }));
         await act(async () => pending[1][1].resolve(tpl(1)));
         expect(screen.getByLabelText("editor")).toHaveValue("content 1");
+    });
+});
+
+describe("SubscriptionTemplatesWidget after review", () => {
+    const loadA = async () => {
+        select("1");
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        await passLint();
+    };
+
+    it("does not show A's old draft when going A to B and back to A", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        await loadA();
+        fireEvent.change(screen.getByLabelText("editor"), { target: { value: "edited A" } });
+        select("2");
+        select("1");
+        expect(screen.queryByLabelText("editor")).toBeNull();
+        expect(save()).toBeDisabled();
+        await act(async () => pending[1][1].resolve(tpl(1)));
+        expect(screen.getByLabelText("editor")).toHaveValue("content 1");
+    });
+
+    it("keeps the current selection when an earlier save finishes late", async () => {
+        const saved = later<any>();
+        vi.mocked(api.updateTemplate).mockReturnValue(saved.promise);
+        render(<SubscriptionTemplatesWidget />);
+        await loadA();
+        fireEvent.click(save());
+        select("2");
+        await act(async () => pending[2][0].resolve(tpl(2)));
+        await act(async () =>
+            saved.resolve({ id: 1, name: "A", format: "xray", is_default: false, content: "" }),
+        );
+        expect(screen.getByLabelText("page.subscription-templates.template")).toHaveValue("2");
+        expect(screen.getByLabelText("editor")).toHaveValue("content 2");
+    });
+
+    it("keeps the current selection when an earlier delete finishes late", async () => {
+        const removed = later<any>();
+        vi.mocked(api.deleteTemplate).mockReturnValue(removed.promise);
+        render(<SubscriptionTemplatesWidget />);
+        await loadA();
+        fireEvent.click(screen.getByRole("button", { name: "delete" }));
+        expect(screen.getByRole("button", { name: "delete" })).toBeDisabled();
+        select("2");
+        await act(async () => removed.resolve({}));
+        expect(screen.getByLabelText("page.subscription-templates.template")).toHaveValue("2");
+    });
+
+    it("sends one save for two clicks in the same tick", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        await loadA();
+        act(() => {
+            save().click();
+            save().click();
+        });
+        await waitFor(() => expect(api.updateTemplate).toHaveBeenCalled());
+        expect(api.updateTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    it("says when lint could not run and lets the user retry", async () => {
+        render(<SubscriptionTemplatesWidget />);
+        select("1");
+        await act(async () => pending[1][0].resolve(tpl(1)));
+        await waitFor(() => expect(lint.length).toBe(1), { timeout: 2000 });
+        await act(async () => lint[0].reject(new Error("offline")));
+        expect(save()).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "page.subscription-templates.lint-retry" }));
+        answered = 1;
+        await passLint();
+        expect(save()).toBeEnabled();
     });
 });
