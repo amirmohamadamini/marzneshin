@@ -1,8 +1,9 @@
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
+from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.db import crud
 from app.db.models import (
@@ -29,10 +30,14 @@ from app.models.subscription_template import (
     TemplateLintRequest,
 )
 from app.models.user import UserResponse
+from app.routes.subscription import (
+    config_mimetype,
+    render_subscription,
+    resolve_client,
+    subscription_headers,
+)
 from app.utils.share import (
     create_config,
-    encode_title,
-    generate_subscription,
     generate_subscription_template,
     setup_format_variables,
 )
@@ -53,16 +58,6 @@ router = APIRouter(
 )
 
 NOT_FOUND = "Template not found"
-
-MEDIA_TYPES = {
-    "links": "text/plain",
-    "base64-links": "text/plain",
-    "xray": "application/json",
-    "sing-box": "application/json",
-    "clash": "text/yaml",
-    "clash-meta": "text/yaml",
-    "template": "text/html",
-}
 
 
 def _response(db, template: SubscriptionTemplate):
@@ -89,14 +84,44 @@ def _clear_other_defaults(db, template: SubscriptionTemplate):
     ).update({SubscriptionTemplate.is_default: False})
 
 
-def _commit(db):
+def _lock_defaults(db):
+    """Serialize default changes by locking the single settings row
+    (PostgreSQL, MySQL and MariaDB): a lock on template rows would not stop
+    two requests that both add the first default of a format. SQLite
+    already allows one writer at a time."""
+    if db.query(Settings.id).with_for_update().first() is None:
+        raise RuntimeError("The settings row is missing")
+
+
+def _reload(db, template: SubscriptionTemplate):
+    """Read the saved row back; 404 if another request deleted it since."""
     try:
+        db.refresh(template)
+    except InvalidRequestError:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+def _commit(db, template: SubscriptionTemplate, make_default: bool):
+    """Save a template. When this request makes it the default, unset the
+    other defaults of its format in the same transaction."""
+    try:
+        if make_default:
+            _lock_defaults(db)
+            # Write the flag even if the loaded row already said True:
+            # that value may be stale.
+            flag_modified(template, "is_default")
+            db.flush()
+            _clear_other_defaults(db, template)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(
             status_code=409, detail="A template with this name already exists"
         )
+    except StaleDataError:
+        # Another request deleted the template after it was read.
+        db.rollback()
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
 
 
 @router.get("", response_model=list[SubscriptionTemplateSummary])
@@ -117,11 +142,8 @@ def create_template(new: SubscriptionTemplateCreate, db: DBDep):
         is_default=new.is_default,
     )
     db.add(template)
-    _commit(db)
-    if template.is_default:
-        _clear_other_defaults(db, template)
-        db.commit()
-    db.refresh(template)
+    _commit(db, template, new.is_default)
+    _reload(db, template)
     return _response(db, template)
 
 
@@ -164,75 +186,61 @@ def preview(request: PreviewRequest, db: DBDep):
                 raise HTTPException(
                     status_code=422, detail=result.model_dump()
                 )
-        _check_xray_template(db, request.host.xray_template_id)
+        check_xray_template(db, request.host.xray_template_id)
         host_draft = request.host.model_dump()
 
     settings = SubscriptionSettings.model_validate(
         db.query(Settings.subscription).first()[0]
     )
     user = UserResponse.model_validate(db_user)
-    headers = {
-        "content-disposition": f'attachment; filename="{user.username}"',
-        "profile-web-page-url": user.subscription_url,
-        "support-url": settings.support_link,
-        "profile-title": encode_title(settings.profile_title),
-        "profile-update-interval": str(settings.update_interval),
-        "subscription-userinfo": "; ".join(
-            f"{k}={v}"
-            for k, v in {
-                "upload": 0,
-                "download": user.used_traffic,
-                "total": user.data_limit or 0,
-                "expire": (
-                    int(user.expire_date.timestamp())
-                    if user.expire_strategy == "fixed_date"
-                    else 0
-                ),
-            }.items()
-        ),
-    }
 
+    # Same choice, headers and media types as the live link
+    # (app/routes/subscription.py). The preview never records a
+    # subscription update and never shuffles, so repeated previews match.
     client, matched = request.client.value, None
     if request.client == PreviewClient.auto:
-        client = None
-        for rule in settings.rules:
-            if re.match(rule.pattern, request.user_agent):
-                client, matched = rule.result.value, rule.pattern.pattern
-                break
+        client, matched = resolve_client(
+            settings, request.user_agent, request.accept
+        )
         if client is None:
             return PreviewResponse(
                 client="none",
-                media_type="text/plain",
+                media_type="application/json",
                 headers={},
-                body=None,
-                note="No User-Agent rule matches, so this client gets no "
-                "subscription content.",
+                body="null",
+                note="No User-Agent rule matches, so this client gets a "
+                "JSON null instead of a subscription.",
             )
         if client == "block":
             return PreviewResponse(
                 client=client,
+                status_code=404,
                 matched_rule=matched,
-                media_type="text/plain",
+                media_type="application/json",
                 headers={},
-                body=None,
+                body='{"detail":"Not Found"}',
                 note="This User-Agent is blocked and gets a 404.",
             )
         if client == "template":
             return PreviewResponse(
                 client=client,
                 matched_rule=matched,
-                media_type="text/html",
+                media_type=config_mimetype[client],
                 headers={},
                 body=generate_subscription_template(db_user, settings),
+                note=(
+                    None
+                    if matched is not None
+                    else "The Accept header asks for HTML, so the "
+                    "subscription page is returned before any rule."
+                ),
             )
 
-    body = generate_subscription(
-        user=db_user,
-        config_format="links" if client == "base64-links" else client,
-        as_base64=client == "base64-links",
-        use_placeholder=not user.is_active
-        and settings.placeholder_if_disabled,
-        placeholder_remark=settings.placeholder_remark,
+    body = render_subscription(
+        db_user,
+        user,
+        settings,
+        client,
         shuffle=False,
         draft_template=(request.draft.model_dump() if request.draft else None),
         host_draft=host_draft,
@@ -240,9 +248,15 @@ def preview(request: PreviewRequest, db: DBDep):
     return PreviewResponse(
         client=client,
         matched_rule=matched,
-        media_type=MEDIA_TYPES[client],
-        headers=headers,
+        media_type=config_mimetype[client],
+        headers=subscription_headers(user, settings, user.subscription_url),
         body=body,
+        note=(
+            "The live link shuffles the order on each request; this "
+            "preview keeps the stored order."
+            if settings.shuffle_configs
+            else None
+        ),
     )
 
 
@@ -305,7 +319,7 @@ def host_generated(host_id: int, db: DBDep, username: str | None = None):
     )
 
 
-def _check_xray_template(db, template_id: int | None):
+def check_xray_template(db, template_id: int | None):
     if template_id is None:
         return
     found = (
@@ -322,9 +336,6 @@ def _check_xray_template(db, template_id: int | None):
         )
 
 
-check_xray_template = _check_xray_template
-
-
 @router.get("/{id}", response_model=SubscriptionTemplateResponse)
 def get_template(id: int, db: DBDep):
     template = db.get(SubscriptionTemplate, id)
@@ -335,7 +346,12 @@ def get_template(id: int, db: DBDep):
 
 @router.put("/{id}", response_model=SubscriptionTemplateResponse)
 def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
-    template = db.get(SubscriptionTemplate, id)
+    if modify.is_default:
+        # Lock before reading, so the read sees the latest defaults.
+        _lock_defaults(db)
+    # Lock the row too, so a concurrent delete either finishes first (404)
+    # or waits for this update.
+    template = db.get(SubscriptionTemplate, id, with_for_update=True)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     if modify.content is not None:
@@ -345,16 +361,14 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
         template.name = modify.name.strip()
     if modify.is_default is not None:
         template.is_default = modify.is_default
-        if modify.is_default:
-            _clear_other_defaults(db, template)
-    _commit(db)
-    db.refresh(template)
+    _commit(db, template, modify.is_default is True)
+    _reload(db, template)
     return _response(db, template)
 
 
 @router.delete("/{id}")
 def delete_template(id: int, db: DBDep):
-    template = db.get(SubscriptionTemplate, id)
+    template = db.get(SubscriptionTemplate, id, with_for_update=True)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     # Not every database enforces ON DELETE SET NULL (SQLite without the

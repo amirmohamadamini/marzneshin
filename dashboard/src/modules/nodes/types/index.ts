@@ -4,7 +4,14 @@ import i18n from "i18next";
 import { z } from "zod";
 
 // Matches the panel check: scheme://host:port, optionally with user:password before the host
-const PROXY_URL = /^(socks5|socks4|http):\/\/([^@/\s]+@)?(\[[^\]\s]+\]|[^@/\s:[\]]+):\d{1,5}\/?$/i;
+const PROXY_URL = /^(socks5|socks4|http):\/\/([^@/\s]+@)?(\[[^\]\s]+\]|[^@/\s:[\]]+):(\d{1,5})\/?$/i;
+// The panel shows a saved proxy password as ***.
+const MASKED = /^[a-z0-9]+:\/\/[^@/\s:]*:\*\*\*@/i;
+
+const validProxyUrl = (v: string) => {
+    const port = Number(PROXY_URL.exec(v)?.[4]);
+    return port >= 1 && port <= 65535;
+};
 
 export const NodesStatus = {
     healthy: {
@@ -25,7 +32,12 @@ export const NodesStatus = {
     },
 } as Record<string, StatusType>;
 
-export const NodeSchema = z
+/**
+ * The node form schema. `saved` is the masked proxy URL the panel returned
+ * for this node: only that exact value may keep *** as the password, so a
+ * changed host, port, scheme or user needs the password typed again.
+ */
+export const nodeSchemaFor = (saved?: string | null) => z
     .object({
     name: z.string().min(1),
     address: z.string().min(1),
@@ -51,8 +63,12 @@ export const NodeSchema = z
         .nullable()
         .optional()
         .refine(
-            (v) => !v || PROXY_URL.test(v),
+            (v) => !v || validProxyUrl(v),
             { error: () => i18n.t("page.nodes.proxy_url_invalid") },
+        )
+        .refine(
+            (v) => !v || !MASKED.test(v) || v === saved?.trim(),
+            { error: () => i18n.t("page.nodes.proxy_url_reenter") },
         ),
     })
     .refine(
@@ -62,6 +78,8 @@ export const NodeSchema = z
             path: ["proxy_url"],
         },
     );
+
+export const NodeSchema = nodeSchemaFor();
 
 export type NodeBackendType = {
     name: string;

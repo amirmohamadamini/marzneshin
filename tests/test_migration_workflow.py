@@ -2,6 +2,8 @@
 
 import json
 import os
+import signal
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,7 +13,7 @@ from unittest.mock import patch
 from tools import migration as m
 
 
-class Workflow(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -89,6 +91,8 @@ class Workflow(unittest.TestCase):
         self.backup = self.server.backup
         self.backup.return_value = {}
 
+
+class Workflow(Fixture):
     def test_failed_upgrade_downgrades_before_restarting(self):
         self.simulate()
         self.server.upgrade.side_effect = RuntimeError("upgrade failed")
@@ -154,7 +158,9 @@ class Workflow(unittest.TestCase):
             RuntimeError(),
             None,
         ]
-        with self.assertRaises(RuntimeError):
+        # The interrupt stays the reported error; the failed restore keeps
+        # the recovery state for a manual retry.
+        with self.assertRaises(KeyboardInterrupt):
             m.migrate()
         self.assertTrue(self.current.exists())
         m.rollback()
@@ -305,3 +311,222 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("interactive-ok", result.stdout)
         self.assertFalse(list(self.root.glob("tmp.*")))
+
+
+class BrokenStream:
+    """A terminal that went away: every write or flush fails."""
+
+    def __init__(self, fail_on):
+        self.fail_on = fail_on
+
+    def write(self, text):
+        if self.fail_on == "write":
+            raise OSError(5, "Input/output error")
+        return len(text)
+
+    def flush(self):
+        raise OSError(5, "Input/output error")
+
+
+class BrokenTerminal(Fixture):
+    """Ctrl+C during the upgrade, then the terminal fails on every write."""
+
+    def interrupt_upgrade(self, fail_on, restart_error=None):
+        self.simulate()
+        self.server.upgrade.side_effect = KeyboardInterrupt()
+        restarts = []
+
+        def dc(*args):
+            if "up" in args:
+                restarts.append(args)
+                if restart_error and len(restarts) == 1:
+                    raise restart_error
+            return ""
+
+        self.dc.side_effect = dc
+        with patch("sys.stdout", BrokenStream(fail_on)):
+            with self.assertRaises(KeyboardInterrupt):
+                m.migrate()
+        return restarts
+
+    def check_restored_once(self, fail_on):
+        restarts = self.interrupt_upgrade(fail_on)
+        self.assertEqual(len(restarts), 1)
+        self.assertEqual(self.ready.call_args.args[-1], "old")
+        (folder,) = self.current.parent.glob("switch-*")
+        self.assertEqual(
+            self.file.read_bytes(), f"local/marzneshin:{folder.name}".encode()
+        )
+        self.assertTrue((folder / "state.json").exists())
+        self.assertTrue((folder / "rollback.sh").exists())
+        self.assertFalse(self.current.exists())
+
+    def test_restore_once_when_write_fails(self):
+        self.check_restored_once("write")
+
+    def test_restore_once_when_flush_fails(self):
+        self.check_restored_once("flush")
+
+    def check_failed_restore_stays_recoverable(self, fail_on):
+        restarts = self.interrupt_upgrade(
+            fail_on, RuntimeError("restart failed")
+        )
+        self.assertEqual(len(restarts), 1)
+        self.assertTrue(self.current.is_symlink())
+        folder = self.current.resolve()
+        self.assertTrue((folder / "rollback.sh").exists())
+        m.rollback()
+        self.assertEqual(len(restarts), 2)
+        self.assertEqual(self.ready.call_args.args[-1], "old")
+        self.assertFalse(self.current.exists())
+        self.assertTrue((folder / "state.json").exists())
+
+    def test_failed_restore_recoverable_when_write_fails(self):
+        self.check_failed_restore_stays_recoverable("write")
+
+    def test_failed_restore_recoverable_when_flush_fails(self):
+        self.check_failed_restore_stays_recoverable("flush")
+
+    def test_restore_failure_is_reported_separately(self):
+        output = []
+
+        class Stream:
+            def write(self, text):
+                output.append(text)
+
+            def flush(self):
+                pass
+
+        self.simulate()
+        self.server.upgrade.side_effect = RuntimeError("upgrade failed")
+        self.dc.side_effect = RuntimeError("restart failed")
+        with patch("sys.stdout", Stream()):
+            with self.assertRaisesRegex(RuntimeError, "upgrade failed"):
+                m.migrate()
+        text = "".join(output)
+        self.assertIn("The switch failed: upgrade failed", text)
+        self.assertIn("restore failed: restart failed", text)
+        self.assertTrue(self.current.is_symlink())
+
+
+class Preflight(unittest.TestCase):
+    def run_preflight(self, context, env=None):
+        calls = []
+
+        def docker(*args):
+            calls.append(args)
+            if args[0] == "context":
+                if isinstance(context, Exception):
+                    raise context
+                return context
+            return "ok"
+
+        with patch.object(m, "docker", side_effect=docker), patch.object(
+            m.shutil, "which", return_value="/usr/bin/docker"
+        ), patch.dict(os.environ, env or {}, clear=False):
+            if not env:
+                os.environ.pop("DOCKER_HOST", None)
+                os.environ.pop("DOCKER_CONTEXT", None)
+            try:
+                m.preflight()
+            except RuntimeError as error:
+                return calls, error
+        return calls, None
+
+    def test_remote_or_unreachable_context_never_reaches_daemon(self):
+        for context, env in [
+            (
+                "unix:///var/run/docker.sock",
+                {"DOCKER_HOST": "tcp://203.0.113.5:2376"},
+            ),
+            ("ssh://203.0.113.5", None),
+            ("tcp://203.0.113.5:2376", None),
+            (RuntimeError("context missing"), None),
+        ]:
+            with self.subTest(context=context, env=env):
+                calls, error = self.run_preflight(context, env)
+                self.assertIsNotNone(error)
+                self.assertIn("local Docker socket", str(error))
+                self.assertFalse(
+                    [c for c in calls if c[0] in ("info", "compose")]
+                )
+
+    def test_local_socket_checks_daemon(self):
+        calls, error = self.run_preflight("unix:///var/run/docker.sock")
+        self.assertIsNone(error)
+        self.assertEqual(calls[0][0], "context")
+        self.assertIn(("info", "-f", "{{.ServerVersion}}"), calls)
+
+
+class Report(unittest.TestCase):
+    def report(self, error, **state):
+        output = []
+
+        class Stream:
+            def write(self, text):
+                output.append(text)
+
+            def flush(self):
+                pass
+
+        with patch.object(
+            m, "CURRENT", Path("/nonexistent/current")
+        ), patch.multiple(
+            m, **{"switched": False, "discovered": False, **state}
+        ), patch(
+            "sys.stdout", Stream()
+        ):
+            code = m.report(error, [])
+        return code, "".join(output)
+
+    def test_no_running_panel_claim_without_discovery(self):
+        code, text = self.report(RuntimeError("Docker is not running."))
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing was changed.", text)
+        self.assertNotIn("still running", text)
+
+    def test_running_panel_claim_after_discovery(self):
+        _, text = self.report(RuntimeError("disk"), discovered=True)
+        self.assertIn("The old panel is still running.", text)
+
+    def test_broken_terminal_does_not_raise(self):
+        with patch.object(m, "CURRENT", Path("/nonexistent/current")), patch(
+            "sys.stdout", BrokenStream("write")
+        ):
+            self.assertEqual(m.report(RuntimeError("x"), []), 1)
+
+
+class Signals(unittest.TestCase):
+    def test_hangup_or_stop_cannot_interrupt_the_restore(self):
+        """logind sends SIGTERM and then SIGHUP when a session ends: the
+        second signal must not abort the automatic restore."""
+        saved = {
+            sig: signal.getsignal(sig)
+            for sig in (signal.SIGTERM, signal.SIGHUP)
+        }
+        self.addCleanup(
+            lambda: [signal.signal(s, h) for s, h in saved.items()]
+        )
+        with self.assertRaises(KeyboardInterrupt):
+            m.interrupt(signal.SIGTERM, None)
+        for sig in saved:
+            self.assertEqual(signal.getsignal(sig), signal.SIG_IGN)
+
+    def test_broken_stdout_keeps_exit_code(self):
+        # Not root, so main() fails early with exit code 1 after printing.
+        script = (
+            "import os, runpy, sys; os.geteuid = lambda: 1000; "
+            f"runpy.run_path({str(Path(m.__file__))!r}, run_name='__main__')"
+        )
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", script],
+                stdout=write,
+                stderr=subprocess.PIPE,
+                timeout=30,
+            )
+        finally:
+            os.close(write)
+        self.assertEqual(result.returncode, 1, result.stderr)

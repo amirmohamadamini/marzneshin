@@ -17,7 +17,12 @@ from app.config.env import (
 )
 from app.models.notification import Notification
 from app.notification.helper import create_text
-from app.utils.proxy import mask_proxy_url, scrub, validate_proxy_url
+from app.utils.proxy import (
+    checked_port,
+    mask_proxy_url,
+    scrub,
+    validate_proxy_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +35,12 @@ def validate_api_base_url(url: str) -> str:
     parsed = urlsplit(url)
     if not parsed.hostname:
         raise ValueError("Telegram API base URL must include a host")
-    if parsed.query or parsed.fragment or parsed.username:
+    # Any user info, even an empty one ("https://@host"), is refused.
+    if parsed.query or parsed.fragment or "@" in parsed.netloc:
         raise ValueError(
             "Telegram API base URL must not have a query or credentials"
         )
+    checked_port(parsed, "Telegram API base URL")
     if parsed.scheme == "https":
         return url
     if parsed.scheme == "http" and parsed.hostname in LOCAL_HOSTS:

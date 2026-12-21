@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { fetch, queryClient } from "@marzneshin/common/utils";
 import { toast } from "sonner";
 import i18n from "@marzneshin/features/i18n";
+import { errorDetail } from "./error-detail";
 import { NodesQueryFetchKey } from "./nodes.query";
 
 export async function fetchUpdateNode(node: NodeType): Promise<NodeType> {
@@ -15,7 +16,7 @@ const handleError = (error: Error, value: NodeType) => {
     toast.error(
         i18n.t('events.update.error', { name: value.name }),
         {
-            description: error.message
+            description: errorDetail(error)
         })
 }
 

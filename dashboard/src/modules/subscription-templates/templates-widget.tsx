@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -7,10 +7,7 @@ import { Button } from "@marzneshin/common/components/ui/button";
 import { Input } from "@marzneshin/common/components/ui/input";
 import { Switch } from "@marzneshin/common/components/ui/switch";
 import {
-    createTemplate,
     deleteTemplate,
-    fetchBuiltin,
-    fetchTemplate,
     issuesFromError,
     languageOf,
     type LintIssue,
@@ -18,15 +15,14 @@ import {
     type TemplateFormat,
     templateFormats,
     templatesQueryKey,
-    updateTemplate,
     useTemplatesQuery,
 } from "./api";
 import { CodeEditor, IssueList } from "./code-editor";
 import { PreviewPanel } from "./preview-panel";
 import { useDebouncedLint } from "./use-lint";
+import { NEW, useTemplateDraft } from "./use-template-draft";
 
 const selectStyle = "block w-full rounded-md border bg-background p-2 text-sm";
-const NEW = "new";
 
 const formatLabel: Record<TemplateFormat, string> = {
     xray: "Xray",
@@ -39,71 +35,78 @@ export const SubscriptionTemplatesWidget = () => {
     const queryClient = useQueryClient();
     const { data: templates } = useTemplatesQuery();
     const [format, setFormat] = useState<TemplateFormat>("xray");
-    const [selected, setSelected] = useState<string>(NEW);
-    const [name, setName] = useState("");
-    const [isDefault, setIsDefault] = useState(false);
-    const [content, setContent] = useState("");
+    const [selected, setSelectedState] = useState<string>(NEW);
     const [saveIssues, setSaveIssues] = useState<LintIssue[]>([]);
     const [saving, setSaving] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const busy = useRef(false);
+    // A late save or delete must not act on a selection made since.
+    const selection = useRef("");
+    selection.current = `${format}:${selected}`;
+    const editor = useTemplateDraft(format, selected);
+    const { draft } = editor;
+    const name = draft?.name ?? "";
+    const content = draft?.content ?? "";
 
+    const setSelected = (value: string) => {
+        setSaveIssues([]);
+        setSelectedState(value);
+    };
+    // Lint only content that belongs to the current selection, and allow
+    // saving only once that exact content passed.
     const lint = useDebouncedLint(
         { format, content },
         (i) => lintTemplate(i.format, i.content),
-        content.trim().length > 0,
+        draft !== null && content.trim().length > 0,
     );
     const issues = saveIssues.length ? saveIssues : lint.issues;
     const forFormat = templates.filter((tpl) => tpl.format === format);
 
     const loadBuiltin = () =>
-        fetchBuiltin(format).then((b) => setContent(b.content));
-
-    useEffect(() => {
-        setSaveIssues([]);
-        if (selected === NEW) {
-            setName("");
-            setIsDefault(false);
-            loadBuiltin();
-            return;
-        }
-        fetchTemplate(Number(selected)).then((tpl) => {
-            setName(tpl.name);
-            setIsDefault(tpl.is_default);
-            setContent(tpl.content);
+        editor.loadBuiltin().then((ok) => {
+            if (!ok) toast.error(t("page.subscription-templates.load-failed"));
         });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selected, format]);
 
     const refresh = () =>
         queryClient.invalidateQueries({ queryKey: templatesQueryKey });
 
     const save = () => {
+        if (busy.current) return;
+        const request = editor.save();
+        if (!request) return;
+        const started = selection.current;
+        busy.current = true;
         setSaving(true);
         setSaveIssues([]);
-        const request =
-            selected === NEW
-                ? createTemplate({ name, format, content, is_default: isDefault })
-                : updateTemplate(Number(selected), {
-                      name,
-                      content,
-                      is_default: isDefault,
-                  });
         request
             .then((tpl) => {
                 toast.success(t("page.subscription-templates.saved", { name: tpl.name }));
                 refresh();
-                setSelected(String(tpl.id));
+                if (selection.current === started) setSelected(String(tpl.id));
             })
-            .catch((e) => setSaveIssues(issuesFromError(e)))
-            .finally(() => setSaving(false));
+            .catch((e) => {
+                const issues = issuesFromError(e);
+                if (selection.current === started) setSaveIssues(issues);
+                else toast.error(issues[0].message);
+            })
+            .finally(() => {
+                busy.current = false;
+                setSaving(false);
+            });
     };
 
     const remove = () => {
-        if (selected === NEW) return;
-        deleteTemplate(Number(selected)).then(() => {
-            toast.success(t("page.subscription-templates.deleted", { name }));
-            refresh();
-            setSelected(NEW);
-        });
+        if (selected === NEW || deleting) return;
+        const started = selection.current;
+        setDeleting(true);
+        deleteTemplate(Number(selected))
+            .then(() => {
+                toast.success(t("page.subscription-templates.deleted", { name }));
+                refresh();
+                if (selection.current === started) setSelected(NEW);
+            })
+            .catch((e) => toast.error(issuesFromError(e)[0].message))
+            .finally(() => setDeleting(false));
     };
 
     return (
@@ -159,40 +162,99 @@ export const SubscriptionTemplatesWidget = () => {
                             placeholder={t("name")}
                             maxLength={64}
                             value={name}
-                            onChange={(e) => setName(e.target.value)}
+                            disabled={!draft}
+                            onChange={(e) => editor.edit({ name: e.target.value })}
                         />
                         <label className="flex items-center gap-2 text-sm">
                             <Switch
-                                checked={isDefault}
-                                onCheckedChange={setIsDefault}
+                                checked={draft?.isDefault ?? false}
+                                disabled={!draft}
+                                onCheckedChange={(isDefault) =>
+                                    editor.edit({ isDefault })
+                                }
                             />
                             {t("page.subscription-templates.set-default")}
                         </label>
                     </div>
-                    <CodeEditor
-                        value={content}
-                        language={languageOf(format)}
-                        issues={issues}
-                        onChange={(v) => {
-                            setContent(v);
-                            setSaveIssues([]);
-                        }}
-                    />
+                    {editor.failed && (
+                        <div
+                            role="alert"
+                            className="flex items-center gap-3 rounded-md border border-destructive p-2 text-sm"
+                        >
+                            <span className="flex-1">
+                                {t("page.subscription-templates.load-failed")}
+                            </span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={editor.retry}
+                            >
+                                {t("page.subscription-templates.retry")}
+                            </Button>
+                        </div>
+                    )}
+                    {editor.loading && (
+                        <p role="status" className="text-sm text-muted-foreground">
+                            {t("page.subscription-templates.loading")}
+                        </p>
+                    )}
+                    {draft && (
+                        <CodeEditor
+                            value={content}
+                            language={languageOf(format)}
+                            issues={issues}
+                            onChange={(v) => {
+                                editor.edit({ content: v });
+                                setSaveIssues([]);
+                            }}
+                        />
+                    )}
                     <IssueList issues={issues} />
+                    {lint.failed && (
+                        <div
+                            role="alert"
+                            className="flex flex-wrap items-center gap-3 text-sm"
+                        >
+                            <span className="flex-1">
+                                {t("page.subscription-templates.lint-failed")}
+                            </span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={lint.retry}
+                            >
+                                {t("page.subscription-templates.lint-retry")}
+                            </Button>
+                        </div>
+                    )}
                     <div className="flex flex-wrap gap-2">
                         <Button
                             type="button"
                             className="flex-1"
-                            disabled={!name.trim() || !lint.valid || lint.checking || saving}
+                            disabled={
+                                !draft || !name.trim() || !lint.passed || saving
+                            }
                             onClick={save}
                         >
                             {t("save")}
                         </Button>
-                        <Button type="button" variant="outline" onClick={loadBuiltin}>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={!draft}
+                            onClick={loadBuiltin}
+                        >
                             {t("page.subscription-templates.load-builtin")}
                         </Button>
                         {selected !== NEW && (
-                            <Button type="button" variant="destructive" onClick={remove}>
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                disabled={deleting}
+                                onClick={remove}
+                            >
                                 {t("delete")}
                             </Button>
                         )}
@@ -201,7 +263,7 @@ export const SubscriptionTemplatesWidget = () => {
                         {t("page.subscription-templates.preview-title")}
                     </h4>
                     <PreviewPanel
-                        draft={lint.valid ? { format, content } : undefined}
+                        draft={lint.passed ? { format, content } : undefined}
                         defaultClient={format}
                     />
                 </div>

@@ -35,6 +35,54 @@ config_mimetype = defaultdict(
 )
 
 
+def render_subscription(db_user, user, settings, client, **options) -> str:
+    """The subscription body for a client format, base64-links included."""
+    options.setdefault("shuffle", settings.shuffle_configs)
+    return generate_subscription(
+        user=db_user,
+        config_format="links" if client == "base64-links" else client,
+        as_base64=client == "base64-links",
+        use_placeholder=not user.is_active
+        and settings.placeholder_if_disabled,
+        placeholder_remark=settings.placeholder_remark,
+        **options,
+    )
+
+
+def resolve_client(
+    settings: SubscriptionSettings, user_agent: str, accept: str
+) -> tuple[str | None, str | None]:
+    """Pick what a subscription link returns, as (client, matched pattern).
+
+    A browser (an Accept header containing text/html) gets the HTML page
+    when template_on_acceptance is on, before any rule is checked. Else the
+    first User-Agent rule that matches decides; with no match the client is
+    None and the link answers with a JSON null.
+    """
+    if settings.template_on_acceptance and "text/html" in accept:
+        return "template", None
+    for rule in settings.rules:
+        if re.match(rule.pattern, user_agent):
+            return rule.result.value, rule.pattern.pattern
+    return None, None
+
+
+def subscription_headers(
+    user: UserResponse, settings: SubscriptionSettings, page_url: str
+) -> dict[str, str]:
+    return {
+        "content-disposition": f'attachment; filename="{user.username}"',
+        "profile-web-page-url": page_url,
+        "support-url": settings.support_link,
+        "profile-title": encode_title(settings.profile_title),
+        "profile-update-interval": str(settings.update_interval),
+        "subscription-userinfo": "; ".join(
+            f"{key}={val}"
+            for key, val in get_subscription_user_info(user).items()
+        ),
+    }
+
+
 def get_subscription_user_info(user: UserResponse) -> dict:
     return {
         "upload": 0,
@@ -67,57 +115,28 @@ def user_subscription(
         db.query(Settings.subscription).first()[0]
     )
 
-    if (
-        subscription_settings.template_on_acceptance
-        and "text/html" in request.headers.get("Accept", [])
-    ):
+    client, _ = resolve_client(
+        subscription_settings,
+        user_agent,
+        request.headers.get("Accept", ""),
+    )
+    if client == "template":
         return HTMLResponse(
             generate_subscription_template(db_user, subscription_settings)
         )
+    if client == "block":
+        raise HTTPException(404)
+    if client is None:
+        return None
 
-    response_headers = {
-        "content-disposition": f'attachment; filename="{user.username}"',
-        "profile-web-page-url": str(request.url),
-        "support-url": subscription_settings.support_link,
-        "profile-title": encode_title(subscription_settings.profile_title),
-        "profile-update-interval": str(subscription_settings.update_interval),
-        "subscription-userinfo": "; ".join(
-            f"{key}={val}"
-            for key, val in get_subscription_user_info(user).items()
+    conf = render_subscription(db_user, user, subscription_settings, client)
+    return Response(
+        content=conf,
+        media_type=config_mimetype[client],
+        headers=subscription_headers(
+            user, subscription_settings, str(request.url)
         ),
-    }
-
-    for rule in subscription_settings.rules:
-        if re.match(rule.pattern, user_agent):
-            if rule.result.value == "template":
-                return HTMLResponse(
-                    generate_subscription_template(
-                        db_user, subscription_settings
-                    )
-                )
-            elif rule.result.value == "block":
-                raise HTTPException(404)
-            elif rule.result.value == "base64-links":
-                b64 = True
-                config_format = "links"
-            else:
-                b64 = False
-                config_format = rule.result.value
-
-            conf = generate_subscription(
-                user=db_user,
-                config_format=config_format,
-                as_base64=b64,
-                use_placeholder=not user.is_active
-                and subscription_settings.placeholder_if_disabled,
-                placeholder_remark=subscription_settings.placeholder_remark,
-                shuffle=subscription_settings.shuffle_configs,
-            )
-            return Response(
-                content=conf,
-                media_type=config_mimetype[rule.result],
-                headers=response_headers,
-            )
+    )
 
 
 @router.get("/{username}/{key}/info", response_model=UserResponse)
@@ -136,16 +155,6 @@ def user_get_usage(
     return crud.get_user_total_usage(
         db, db_user, start_date, end_date, per_day=per_day
     )
-
-
-client_type_mime_type = {
-    "sing-box": "application/json",
-    "clash-meta": "text/yaml",
-    "clash": "text/yaml",
-    "xray": "application/json",
-    "v2ray": "text/plain",
-    "links": "text/plain",
-}
 
 
 @router.get("/{username}/{key}/{client_type}")
@@ -167,29 +176,13 @@ def user_subscription_with_client_type(
         db.query(Settings.subscription).first()[0]
     )
 
-    response_headers = {
-        "content-disposition": f'attachment; filename="{user.username}"',
-        "profile-web-page-url": str(request.url),
-        "support-url": subscription_settings.support_link,
-        "profile-title": encode_title(subscription_settings.profile_title),
-        "profile-update-interval": str(subscription_settings.update_interval),
-        "subscription-userinfo": "; ".join(
-            f"{key}={val}"
-            for key, val in get_subscription_user_info(user).items()
-        ),
-    }
-
-    conf = generate_subscription(
-        user=db_user,
-        config_format="links" if client_type == "v2ray" else client_type,
-        as_base64=client_type == "v2ray",
-        use_placeholder=not user.is_active
-        and subscription_settings.placeholder_if_disabled,
-        placeholder_remark=subscription_settings.placeholder_remark,
-        shuffle=subscription_settings.shuffle_configs,
-    )
+    client = "base64-links" if client_type == "v2ray" else client_type
     return Response(
-        content=conf,
-        media_type=client_type_mime_type[client_type],
-        headers=response_headers,
+        content=render_subscription(
+            db_user, user, subscription_settings, client
+        ),
+        media_type=config_mimetype[client],
+        headers=subscription_headers(
+            user, subscription_settings, str(request.url)
+        ),
     )

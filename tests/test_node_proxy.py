@@ -90,6 +90,58 @@ def test_update_keeps_or_replaces_proxy(body, expected):
     assert node.proxy_url == expected
 
 
+@pytest.mark.parametrize(
+    "submitted",
+    [
+        # The old password must never follow a changed endpoint or user.
+        "socks5://alice:***@localhost:1081",
+        "socks5://alice:***@proxy.test:1080",
+        "socks5://mallory:***@localhost:1080",
+        "http://alice:***@localhost:1080",
+        # A form opened before someone else changed the proxy.
+        "socks5://alice:***@old-proxy.test:1080",
+    ],
+)
+def test_update_rejects_altered_or_stale_mask(submitted):
+    node = stored_node()
+    db = Mock()
+    with pytest.raises(ValueError, match="password"):
+        crud.update_node(db, node, NodeModify(proxy_url=submitted))
+    assert node.proxy_url == PROXY
+    db.commit.assert_not_called()
+
+
+def test_update_accepts_fresh_password_for_new_endpoint():
+    node = stored_node()
+    fresh = "socks5://alice:n3w@localhost:1090"
+    crud.update_node(Mock(), node, NodeModify(proxy_url=fresh))
+    assert node.proxy_url == fresh
+
+
+def test_create_rejects_masked_password():
+    with pytest.raises(ValidationError, match="password"):
+        NodeCreate(name="n", address="a", proxy_url=MASKED)
+
+
+def test_modify_route_rejects_stale_mask_before_reconnect(monkeypatch):
+    from app.routes import node as route
+
+    node = stored_node()
+    monkeypatch.setattr(route.crud, "get_node_by_id", lambda db, i: node)
+    update = Mock()
+    monkeypatch.setattr(route.crud, "update_node", update)
+    operations = Mock()
+    monkeypatch.setattr(route.marznode, "operations", operations)
+    body = NodeModify(proxy_url="socks5://alice:***@proxy.test:1080")
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(route.modify_node(1, body, Mock(), None))
+    assert error.value.status_code == 422
+    assert "password" in error.value.detail
+    update.assert_not_called()
+    operations.remove_node.assert_not_called()
+    operations.add_node.assert_not_called()
+
+
 def test_modify_route_rejects_proxy_on_grpcio(monkeypatch):
     from app.routes import node as route
 

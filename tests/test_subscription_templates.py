@@ -297,6 +297,26 @@ def test_sing_box_and_clash_overrides(use_engine):
     db.close()
 
 
+@pytest.mark.parametrize("client", ["clash", "clash-meta"])
+def test_clash_override_applies_to_both_clash_formats(use_engine, client):
+    with Session(use_engine) as db:
+        db.get(InboundHost, 1).clash_override = {
+            "udp": False,
+            "name": "hijack",
+            "skip-cert-verify": True,
+        }
+        db.commit()
+    db, alice = user(use_engine)
+    clash = yaml.safe_load(share.generate_subscription(alice, client))
+    nodes = {p["name"]: p for p in clash["proxies"]}
+    assert "hijack" not in nodes  # locked keys are ignored
+    assert nodes["first"]["udp"] is False
+    assert nodes["first"]["skip-cert-verify"] is True
+    assert nodes["second"]["udp"] is True
+    assert "skip-cert-verify" not in nodes["second"]
+    db.close()
+
+
 def test_draft_preview_does_not_touch_saved(use_engine):
     db, alice = user(use_engine)
     out = json.loads(
@@ -516,3 +536,228 @@ def test_host_rejects_bad_override_and_template(call):
     assert status == 200
     assert created["sing_box_override"] == {"tcp_fast_open": True}
     assert call("root", f"inbounds/hosts/{created['id']}", "DELETE")[0] == 200
+
+
+# ------------------------------------------------- preview vs live route
+
+from app.db.models import Settings  # noqa: E402
+
+KEY = "a" * 32
+PARITY_RULES = [
+    ("^HTMLClient", "template"),
+    ("^Blocked", "block"),
+    ("^LinksClient", "links"),
+    ("^B64Client", "base64-links"),
+    ("^XrayClient", "xray"),
+    ("^SFA", "sing-box"),
+    ("^ClashMeta", "clash-meta"),
+    ("^Clash", "clash"),
+]
+SAME_HEADERS = (
+    "content-disposition",
+    "support-url",
+    "profile-title",
+    "profile-update-interval",
+    "subscription-userinfo",
+)
+
+
+@pytest.fixture
+def parity_settings(use_engine):
+    with Session(use_engine) as db:
+        row = db.query(Settings).first()
+        saved = dict(row.subscription)
+        row.subscription = {
+            **saved,
+            "template_on_acceptance": True,
+            "shuffle_configs": False,
+            "rules": [{"pattern": p, "result": r} for p, r in PARITY_RULES],
+        }
+        db.commit()
+    yield
+    with Session(use_engine) as db:
+        db.query(Settings).first().subscription = saved
+        db.commit()
+
+
+@pytest.fixture
+def live(use_engine, call):
+    app = FastAPI()
+    app.include_router(api_router)
+
+    def session():
+        with Session(use_engine, autoflush=False) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = session
+
+    def request(path, user_agent="", accept=None):
+        headers = [(b"user-agent", user_agent.encode())]
+        if accept:
+            headers.append((b"accept", accept.encode()))
+        messages = []
+
+        async def receive():
+            return {"type": "http.request", "body": b""}
+
+        async def send(message):
+            messages.append(message)
+
+        asyncio.run(
+            app(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": path,
+                    "query_string": b"",
+                    "headers": headers,
+                    "scheme": "http",
+                    "server": ("test", 80),
+                },
+                receive,
+                send,
+            )
+        )
+        start = messages[0]
+        return (
+            start["status"],
+            {k.decode(): v.decode() for k, v in start["headers"]},
+            b"".join(m.get("body", b"") for m in messages[1:]).decode(),
+        )
+
+    return request
+
+
+def assert_same(live_result, preview):
+    status, headers, body = live_result
+    assert preview["status_code"] == status
+    assert headers["content-type"].split(";")[0] == preview["media_type"]
+    assert preview["body"] == body
+    for name in SAME_HEADERS:
+        assert preview["headers"].get(name) == headers.get(name), name
+
+
+@pytest.mark.parametrize(
+    ("user_agent", "accept"),
+    [
+        ("HTMLClient/1", None),
+        ("Blocked/1", None),
+        ("NoSuchClient/1", None),
+        ("LinksClient/1", None),
+        ("B64Client/1", None),
+        ("XrayClient/1", None),
+        ("SFA/1.9", None),
+        ("ClashMeta/1", None),
+        ("Clash/1", None),
+        # Browsers get the HTML page before any rule is checked.
+        ("LinksClient/1", "text/html,application/xhtml+xml"),
+    ],
+)
+def test_preview_matches_live_route(
+    call, live, parity_settings, user_agent, accept
+):
+    result = live(f"/sub/alice/{KEY}", user_agent, accept)
+    status, preview = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {
+            "username": "alice",
+            "user_agent": user_agent,
+            "accept": accept or "",
+        },
+    )
+    assert status == 200
+    assert_same(result, preview)
+
+
+@pytest.mark.parametrize(
+    ("client", "path"),
+    [
+        ("links", "links"),
+        ("base64-links", "v2ray"),
+        ("xray", "xray"),
+        ("sing-box", "sing-box"),
+        ("clash", "clash"),
+        ("clash-meta", "clash-meta"),
+    ],
+)
+def test_preview_matches_live_client_route(
+    call, live, parity_settings, client, path
+):
+    result = live(f"/sub/alice/{KEY}/{path}", "HTMLClient/1", "text/html")
+    status, preview = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "client": client, "accept": "text/html"},
+    )
+    assert status == 200
+    assert_same(result, preview)
+
+
+def test_preview_never_changes_subscription_metadata(
+    call, live, parity_settings, use_engine
+):
+    def metadata():
+        with Session(use_engine) as db:
+            u = db.query(User).filter(User.username == "alice").one()
+            return u.sub_updated_at, u.sub_last_user_agent
+
+    before = metadata()
+    for user_agent, _ in PARITY_RULES + [("NoSuchClient", None)]:
+        call(
+            "root",
+            "subscription-templates/preview",
+            "POST",
+            {"username": "alice", "user_agent": user_agent[1:] + "/1"},
+        )
+    assert metadata() == before
+    live(f"/sub/alice/{KEY}", "LinksClient/1")
+    assert metadata()[1] == "LinksClient/1"
+
+
+def test_preview_order_is_stable_when_live_shuffles(
+    call, use_engine, parity_settings
+):
+    with Session(use_engine) as db:
+        row = db.query(Settings).first()
+        row.subscription = {**row.subscription, "shuffle_configs": True}
+        db.commit()
+    bodies = {
+        call(
+            "root",
+            "subscription-templates/preview",
+            "POST",
+            {"username": "alice", "client": "links"},
+        )[1]["body"]
+        for _ in range(5)
+    }
+    assert len(bodies) == 1
+    _, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "client": "links"},
+    )
+    assert "shuffle" in out["note"]
+
+
+def test_preview_html_by_empty_rule_has_no_accept_note(
+    call, use_engine, parity_settings
+):
+    with Session(use_engine) as db:
+        row = db.query(Settings).first()
+        row.subscription = {
+            **row.subscription,
+            "rules": [{"pattern": "", "result": "template"}],
+        }
+        db.commit()
+    _, out = call(
+        "root",
+        "subscription-templates/preview",
+        "POST",
+        {"username": "alice", "user_agent": "Any/1"},
+    )
+    assert out["client"] == "template" and out["matched_rule"] == ""
+    assert out["note"] is None
