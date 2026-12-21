@@ -129,7 +129,8 @@ export const useTemplatesQuery = () =>
 /** The error a 422 from lint-checked endpoints carries, as lint issues. */
 export const issuesFromError = (error: any): LintIssue[] => {
     const detail = error?.data?.detail;
-    if (detail && Array.isArray(detail.issues)) return detail.issues;
+    if (detail && Array.isArray(detail.issues) && detail.issues.length)
+        return detail.issues;
     const message =
         typeof detail === "string" ? detail : String(error?.message ?? error);
     return [
