@@ -40,9 +40,6 @@ export const SubscriptionTemplatesWidget = () => {
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const busy = useRef(false);
-    // A late save or delete must not act on a selection made since.
-    const selection = useRef("");
-    selection.current = `${format}:${selected}`;
     const editor = useTemplateDraft(format, selected);
     const { draft } = editor;
     const name = draft?.name ?? "";
@@ -72,21 +69,23 @@ export const SubscriptionTemplatesWidget = () => {
 
     const save = () => {
         if (busy.current) return;
-        const request = editor.save();
-        if (!request) return;
-        const started = selection.current;
+        const saving = editor.save();
+        if (!saving) return;
         busy.current = true;
         setSaving(true);
         setSaveIssues([]);
-        request
+        // A late save acts only on the visit it started from: not on
+        // another selection, nor on a later visit to the same one.
+        saving.request
             .then((tpl) => {
                 toast.success(t("page.subscription-templates.saved", { name: tpl.name }));
                 refresh();
-                if (selection.current === started) setSelected(String(tpl.id));
+                // A create keeps the open draft on its new ID.
+                if (saving.settle(tpl)) setSelected(String(tpl.id));
             })
             .catch((e) => {
                 const issues = issuesFromError(e);
-                if (selection.current === started) setSaveIssues(issues);
+                if (saving.isCurrent()) setSaveIssues(issues);
                 else toast.error(issues[0].message);
             })
             .finally(() => {
@@ -97,13 +96,13 @@ export const SubscriptionTemplatesWidget = () => {
 
     const remove = () => {
         if (selected === NEW || deleting) return;
-        const started = selection.current;
+        const isCurrent = editor.stamp();
         setDeleting(true);
         deleteTemplate(Number(selected))
             .then(() => {
                 toast.success(t("page.subscription-templates.deleted", { name }));
                 refresh();
-                if (selection.current === started) setSelected(NEW);
+                if (isCurrent()) setSelected(NEW);
             })
             .catch((e) => toast.error(issuesFromError(e)[0].message))
             .finally(() => setDeleting(false));

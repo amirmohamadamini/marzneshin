@@ -224,7 +224,8 @@ describe("useTemplateDraft partial updates", () => {
     };
     const saveIn = (hook: Awaited<ReturnType<typeof tab>>) =>
         act(async () => {
-            await hook.result.current.save();
+            const saving = hook.result.current.save()!;
+            saving.settle(await saving.request);
         });
 
     it("keeps a default set in another tab when this tab saves only content", async () => {
@@ -285,16 +286,17 @@ describe("useTemplateDraft partial updates", () => {
             return reply.promise;
         });
         act(() => a.result.current.edit({ content: "first" }));
-        let saving: Promise<unknown> | undefined;
+        let saving: ReturnType<typeof a.result.current.save>;
         act(() => {
             saving = a.result.current.save();
         });
         act(() => a.result.current.edit({ content: "second" }));
         await act(async () => {
             reply.resolve({ ...stored, content: "first" });
-            await saving;
+            expect(saving!.settle(await saving!.request)).toBe(true);
         });
         expect(a.result.current.draft?.content).toBe("second");
+        expect(a.result.current.draft?.base.content).toBe("first");
         await saveIn(a);
         expect(sent.at(-1)).toEqual({ content: "second" });
     });
@@ -304,7 +306,7 @@ describe("useTemplateDraft partial updates", () => {
         await resolveBuiltin("xray");
         act(() => hook.result.current.edit({ name: "N", isDefault: false }));
         await act(async () => {
-            await hook.result.current.save();
+            await hook.result.current.save()?.request;
         });
         expect(api.createTemplate).toHaveBeenCalledWith({
             name: "N",
