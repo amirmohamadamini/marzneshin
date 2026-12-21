@@ -2,6 +2,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.db import crud
 from app.db.models import (
@@ -82,18 +83,24 @@ def _clear_other_defaults(db, template: SubscriptionTemplate):
     ).update({SubscriptionTemplate.is_default: False})
 
 
-def _commit(db, template: SubscriptionTemplate):
-    """Save a template, and when it is a default, unset the other defaults
-    of its format in the same transaction.
-
-    Default changes are serialized by locking the single settings row
+def _lock_defaults(db):
+    """Serialize default changes by locking the single settings row
     (PostgreSQL, MySQL and MariaDB): a lock on template rows would not stop
     two requests that both add the first default of a format. SQLite
-    already allows one writer at a time.
-    """
+    already allows one writer at a time."""
+    if db.query(Settings.id).with_for_update().first() is None:
+        raise RuntimeError("The settings row is missing")
+
+
+def _commit(db, template: SubscriptionTemplate, make_default: bool):
+    """Save a template. When this request makes it the default, unset the
+    other defaults of its format in the same transaction."""
     try:
-        if template.is_default:
-            db.query(Settings.id).with_for_update().first()
+        if make_default:
+            _lock_defaults(db)
+            # Write the flag even if the loaded row already said True:
+            # that value may be stale.
+            flag_modified(template, "is_default")
             db.flush()
             _clear_other_defaults(db, template)
         db.commit()
@@ -122,7 +129,7 @@ def create_template(new: SubscriptionTemplateCreate, db: DBDep):
         is_default=new.is_default,
     )
     db.add(template)
-    _commit(db, template)
+    _commit(db, template, new.is_default)
     db.refresh(template)
     return _response(db, template)
 
@@ -328,6 +335,9 @@ def get_template(id: int, db: DBDep):
 
 @router.put("/{id}", response_model=SubscriptionTemplateResponse)
 def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
+    if modify.is_default:
+        # Lock before reading, so the read sees the latest defaults.
+        _lock_defaults(db)
     template = db.get(SubscriptionTemplate, id)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
@@ -338,7 +348,7 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
         template.name = modify.name.strip()
     if modify.is_default is not None:
         template.is_default = modify.is_default
-    _commit(db, template)
+    _commit(db, template, modify.is_default is True)
     db.refresh(template)
     return _response(db, template)
 

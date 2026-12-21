@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import SubscriptionTemplate
+from app.db.models import Settings, SubscriptionTemplate
 from app.models.subscription_template import (
     SubscriptionTemplateCreate,
     SubscriptionTemplateModify,
@@ -174,21 +174,31 @@ def test_duplicate_defaults_resolve_deterministically(session):
     assert defaults(session) == ["third"]
 
 
-def paused_first_change(monkeypatch, first, second):
-    """Run `first` until it has cleared other defaults, hold its transaction
-    open, then start `second` and let `first` commit a moment later."""
-    real = routes._clear_other_defaults
+def paused_first_change(
+    monkeypatch, first, second, hook="_clear_other_defaults", after=True
+):
+    """Run `first` until it reaches `hook` (after or before running it),
+    hold its transaction open, then start `second` and let `first` finish a
+    moment later."""
+    real = getattr(routes, hook)
     held = threading.Event()
     owner = []
 
-    def clear(db, template):
-        real(db, template)
+    def pause():
         if not owner:
             owner.append(threading.get_ident())
             held.set()
             time.sleep(1)
 
-    monkeypatch.setattr(routes, "_clear_other_defaults", clear)
+    def wrapper(*args):
+        if not after:
+            pause()
+        result = real(*args)
+        if after:
+            pause()
+        return result
+
+    monkeypatch.setattr(routes, hook, wrapper)
     errors = []
 
     def run(action):
@@ -207,14 +217,18 @@ def paused_first_change(monkeypatch, first, second):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("after", [True, False], ids=["after", "before"])
 @pytest.mark.parametrize("prior", [False, True])
-def test_concurrent_creates_keep_one_default(session, monkeypatch, prior):
+def test_concurrent_creates_keep_one_default(
+    session, monkeypatch, prior, after
+):
     if prior:
         create(session, "prior")
     paused_first_change(
         monkeypatch,
         lambda: create(session, "first"),
         lambda: create(session, "second"),
+        after=after,
     )
     assert defaults(session) == ["second"]
 
@@ -227,3 +241,54 @@ def test_concurrent_update_and_create_keep_one_default(session, monkeypatch):
         lambda: create(session, "created"),
     )
     assert defaults(session) == ["created"]
+
+
+def test_stale_read_cannot_leave_no_default(session, monkeypatch):
+    """A request to make the current default the default again reads it
+    while another request switches to a different template."""
+    current = create(session, "current")
+    other = create(session, "other", default=False)
+    paused_first_change(
+        monkeypatch,
+        lambda: update(session, current, is_default=True, content=XRAY + " "),
+        lambda: update(session, other, is_default=True),
+        hook="_require_valid",
+    )
+    assert len(defaults(session)) == 1
+
+
+def test_content_edit_keeps_other_defaults(session):
+    """Editing a template that is already a default changes no other
+    template's default flag, even when older data holds two."""
+    with session() as db:
+        db.add_all(
+            [
+                SubscriptionTemplate(
+                    name="older", format="xray", content=XRAY, is_default=True
+                ),
+                SubscriptionTemplate(
+                    name="newer", format="xray", content=XRAY, is_default=True
+                ),
+            ]
+        )
+        db.commit()
+        older = db.query(SubscriptionTemplate.id).filter_by(name="older")
+        older = older.scalar()
+    update(session, older, content=XRAY + " ", name="older2")
+    assert defaults(session) == ["newer", "older2"]
+
+
+def test_missing_settings_row_refuses_default_change(session):
+    with session() as db:
+        saved = db.query(Settings).one()
+        values = {"id": saved.id, "subscription": saved.subscription}
+        db.delete(saved)
+        db.commit()
+    try:
+        with pytest.raises(RuntimeError):
+            create(session, "orphan")
+        assert names(session) == []
+    finally:
+        with session() as db:
+            db.add(Settings(**values))
+            db.commit()
