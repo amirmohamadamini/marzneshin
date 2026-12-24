@@ -143,10 +143,13 @@
         "overrides": {
             "@tanstack/router-generator>zod": "^4.6.7",
             "@tanstack/router-plugin>zod": "^4.6.7",
+            "diffable-html@4": "^6.0.1",
             "esbuild@<0.25.0": "^0.25.12",
             "glob@7": "file:./tools/glob-compat",
             "glob@10": "^14.0.9",
+            "htmlparser2@5": "^12.0.0",
             "minimatch@9": "^11.0.12",
+            "parse5@7": "^8.1.1",
             "postcss-selector-parser@6": "^6.1.6",
             "semver@6": "6.3.2",
             "semver@7": "7.8.6",
