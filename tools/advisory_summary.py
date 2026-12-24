@@ -22,6 +22,17 @@ BACKPORTS = {
     ("CVE-2026-103995", "low"): HTTP_CLIENT,
     ("CVE-2026-147483", "medium"): HTTP_CLIENT,
 }
+# FTS5 flaws that need attacker-run SQL or a crafted database file. The panel
+# uses no FTS5 and accepts neither. No SQLite release has the fixes yet. This
+# covers one exact package version: remove it when the Dockerfile moves on.
+SQLITE_VERSION = "3.55.0-r0"
+SQLITE_ACCEPTED = {
+    ("CVE-2026-154739", "high"),
+    ("CVE-2026-154740", "high"),
+    ("CVE-2026-154741", "medium"),
+    ("CVE-2026-154742", "medium"),
+    ("CVE-2026-152923", "medium"),
+}
 
 
 def matches_digest(path, digest):
@@ -51,6 +62,15 @@ def verified_files(files):
         subprocess.run(["docker", "rm", container], check=True)
 
 
+def accepted_sqlite(advisory_id, severity, package):
+    return (
+        (advisory_id, severity) in SQLITE_ACCEPTED
+        and package["type"] == "apk"
+        and package["name"] == "sqlite-libs"
+        and package["version"] == SQLITE_VERSION
+    )
+
+
 def evaluate(report, image=False):
     matches = report["matches"]
     if not isinstance(matches, list):
@@ -75,6 +95,12 @@ def evaluate(report, image=False):
             and package["version"] == "3.14.11-r0"
         ):
             files.add(backport)
+        elif (
+            image
+            and report["distro"]["name"] == "alpine"
+            and accepted_sqlite(advisory["id"], severity, package)
+        ):
+            continue
         else:
             blocked += 1
     return counts, blocked, files
