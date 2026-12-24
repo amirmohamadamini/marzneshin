@@ -32,7 +32,7 @@ const clientsOf: Record<TemplateFormat, string[]> = {
     clash: ["clash", "clash-meta"],
 };
 
-type Draft = { format: TemplateFormat; content: string };
+type Draft = { template_id?: number; format: TemplateFormat; content: string };
 
 type Props = {
     /**
@@ -194,6 +194,12 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
                         })}
                         {result.matched_rule &&
                             ` · ${t("page.subscription-templates.matched-rule")}: ${result.matched_rule}`}
+                        {result.min_version &&
+                            ` (${t("page.subscription-templates.from-version", { version: result.min_version })})`}
+                        {result.rule_template &&
+                            ` · ${t("page.subscription-templates.template")}: ${result.rule_template}`}
+                        {result.xray_format &&
+                            ` · ${t(`page.settings.subscription-settings.xray-${result.xray_format}`)}`}
                     </p>
                     {result.note && <p className="text-sm">{result.note}</p>}
                     {result.body !== null && (

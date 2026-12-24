@@ -120,6 +120,12 @@ Revision `3c9e1f7a2b64` adds the `subscription_templates` table and three nullab
 
 To roll back, stop the panel and run `alembic downgrade 162f0baf374f` before starting the older image. The downgrade drops saved templates and host overrides. Export any templates you want to keep first.
 
+## Subscription rules by app version
+
+Revision `5d2a8c6e9f13` adds one subscription rule for v2rayNG 2.4.8 and newer, which no longer reads the `vnext` form of Xray configs. The rule goes right above the stock v2rayNG rule and only if that rule was never edited. Otherwise add it under Settings: pattern `^v2rayNG/`, from version `2.4.8`, result `xray`, Xray format flat, above your other v2rayNG rules. If you added a temporary rule that sends those versions links, remove it, because the first matching rule wins. All other rules keep working unchanged.
+
+To roll back, stop the panel and run `alembic downgrade 3c9e1f7a2b64` before starting the older image. The downgrade removes every rule that has a version, because an older panel would apply it to all versions of the app. It also removes the template and Xray format from the other rules.
+
 ## Admin passwords and rollback
 
 The direct bcrypt implementation accepts existing panel hashes without rewriting them. No password reset or database migration is required. Newly set passwords use the same bcrypt format and cost as v0.8.1. As before, only the first 72 UTF-8 bytes affect bcrypt verification. Check an existing admin login after upgrading. If rolling back, keep the current database and use the most recent password, including any change made after the upgrade. For a source rollback, reinstall the dependencies from the older revision.

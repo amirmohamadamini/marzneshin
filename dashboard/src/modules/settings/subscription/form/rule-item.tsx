@@ -23,6 +23,7 @@ import {
     FieldArrayWithId,
     UseFieldArrayRemove
 } from "react-hook-form";
+import { RuleOptions, templateFormatOf } from "./rule-options"
 import { DragHandleDots2Icon, TrashIcon } from "@radix-ui/react-icons"
 
 interface RuleItemProps {
@@ -34,6 +35,13 @@ interface RuleItemProps {
 export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
     const { t } = useTranslation();
     const form = useFormContext();
+    // A template and an Xray format only fit the result they were set for.
+    const handleResultChange = (previous: string, next: string) => {
+        if (templateFormatOf(previous) !== templateFormatOf(next))
+            form.setValue(`rules.${index}.template_id`, null, { shouldDirty: true });
+        if (next !== "xray")
+            form.setValue(`rules.${index}.xray_format`, "classic", { shouldDirty: true });
+    };
     const [deleteDialogOpen, setDeleteDialogOpen] = useDialog(false);
 
     return (
@@ -63,7 +71,12 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                         name={`rules.${index}.result`}
                         render={({ field }) => (
                             <FormItem>
-                                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                                <Select
+                                    onValueChange={(next) => {
+                                        handleResultChange(field.value, next);
+                                        field.onChange(next);
+                                    }}
+                                    defaultValue={field.value}>
                                     <FormControl>
                                         <div>
                                             <SelectTrigger aria-label={`${t("result")} ${index + 1}`} className="h-8 p-2">
@@ -110,6 +123,7 @@ export const RuleItem = ({ index, field, onRemove: remove }: RuleItemProps) => {
                         />
                         <span className="sr-only">{t("removeRule", { number: index + 1 })}</span>
                     </Button>
+                    <RuleOptions index={index} />
                 </div>
             </SortableItem>
         </>

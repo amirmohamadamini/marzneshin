@@ -4,6 +4,9 @@ export type SubscriptionRuleResultType =
 export type SubscriptionRuleType = {
     pattern: string,
     result: SubscriptionRuleResultType
+    min_version?: string | null
+    template_id?: number | null
+    xray_format?: "classic" | "flat"
 }
 
 export type SubscriptionSettingsType = {

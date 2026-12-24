@@ -352,7 +352,11 @@ describe("SubscriptionTemplatesWidget preview", () => {
         // Lint pending: a draft exists but is not checked.
         expect(previewProps.last.draft).toBeNull();
         await passLint();
-        expect(previewProps.last.draft).toEqual({ format: "xray", content: "content 1" });
+        expect(previewProps.last.draft).toEqual({
+            format: "xray",
+            content: "content 1",
+            template_id: 1,
+        });
         // An edit waits for its own check; a failed check keeps it blocked.
         fireEvent.change(screen.getByLabelText("editor"), { target: { value: "edited" } });
         expect(previewProps.last.draft).toBeNull();

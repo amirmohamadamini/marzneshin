@@ -102,6 +102,10 @@ export const SubscriptionTemplatesWidget = () => {
             .then(() => {
                 toast.success(t("page.subscription-templates.deleted", { name }));
                 refresh();
+                // Rules that used it went back to the usual template.
+                queryClient.invalidateQueries({
+                    queryKey: ["system", "settings", "subscription"],
+                });
                 if (isCurrent()) setSelected(NEW);
             })
             .catch((e) => toast.error(issuesFromError(e)[0].message))
@@ -268,7 +272,15 @@ export const SubscriptionTemplatesWidget = () => {
                             // check. While it loads, or if it failed to
                             // load, block the preview instead of showing
                             // the saved templates in its place.
-                            draft && lint.passed ? { format, content } : null
+                            draft && lint.passed
+                                ? {
+                                      format,
+                                      content,
+                                      ...(selected !== NEW && {
+                                          template_id: Number(selected),
+                                      }),
+                                  }
+                                : null
                         }
                         defaultClient={format}
                     />

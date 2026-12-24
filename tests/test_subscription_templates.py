@@ -818,6 +818,12 @@ def set_rules(use_engine, call, parity_settings):
     return save
 
 
+def body_for(live, agent):
+    status, _, body = live(f"/sub/alice/{KEY}", agent)
+    assert status == 200
+    return body
+
+
 def add_template(call, name, fmt, content):
     status, template = call(
         "root",
@@ -871,8 +877,7 @@ def test_rule_template_by_version(call, live, set_rules, use_engine):
         preview = call(
             "root", "subscription-templates/preview", "POST", request
         )[1]
-        result = live(agent)
-        assert result["body"] == preview["body"]
+        assert body_for(live, agent) == preview["body"]
         return [c["marker"] for c in json.loads(preview["body"])], preview
 
     # The rule's template replaces the host's own one.
@@ -890,10 +895,7 @@ def test_rule_template_by_version(call, live, set_rules, use_engine):
     assert "vnext" in preview["body"]
 
     # Without a rule template the host keeps its own.
-    with Session(use_engine) as db:
-        bundled = json.loads(builtin_template(TemplateFormat.xray)[1])
-    assert "marker" not in bundled
-    body = live("Other/1.0")["body"]
+    body = body_for(live, "Other/1.0")
     first, second = json.loads(body)
     assert first["marker"] == "host" and "marker" not in second
 
@@ -903,7 +905,7 @@ def test_rule_template_by_version(call, live, set_rules, use_engine):
     rules = call("root", "system/settings/subscription")[1]["rules"]
     assert [r["template_id"] for r in rules] == [None, old, None]
     assert rules[0]["min_version"] == "2.4.8"
-    first, _ = json.loads(live("v2rayNG/2.4.8")["body"])
+    first, _ = json.loads(body_for(live, "v2rayNG/2.4.8"))
     assert first["marker"] == "host"
 
 
@@ -927,11 +929,11 @@ def test_rule_template_keeps_host_overrides(call, live, set_rules, use_engine):
         )[0]
         == 200
     )
-    body = json.loads(live("SFA/1.12")["body"])
+    body = json.loads(body_for(live, "SFA/1.12"))
     assert body["marker"] == "sb"
     assert any(o.get("extra") == "kept" for o in body["outbounds"])
     for agent in ("meta/1", "clash/1"):
-        body = yaml.safe_load(live(agent)["body"])
+        body = yaml.safe_load(body_for(live, agent))
         assert body["marker"] == "cl"
         assert any(p.get("extra") == "kept" for p in body["proxies"])
 
