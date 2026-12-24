@@ -37,6 +37,55 @@ def test_image_requires_exact_backport():
         policy.evaluate({"matches": {}})
 
 
+def sqlite_report(**changes):
+    values = {
+        "id": "CVE-2026-154739",
+        "severity": "High",
+        "type": "apk",
+        "name": "sqlite-libs",
+        "version": "3.55.0-r0",
+        "distro": "alpine",
+        **changes,
+    }
+    return {
+        "distro": {"name": values["distro"]},
+        "matches": [
+            {
+                "vulnerability": {
+                    "id": values["id"],
+                    "severity": values["severity"],
+                },
+                "artifact": {
+                    k: values[k] for k in ("type", "name", "version")
+                },
+            }
+        ],
+    }
+
+
+def test_accepts_only_the_reviewed_sqlite_findings():
+    for advisory, severity in policy.SQLITE_ACCEPTED:
+        accepted = sqlite_report(id=advisory, severity=severity.title())
+        assert policy.evaluate(accepted, True)[1:] == (0, set())
+        assert policy.evaluate(accepted)[1] == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "CVE-2026-999999"},
+        {"severity": "Critical"},
+        {"version": "3.55.0-r1"},
+        {"version": "3.55.1-r0"},
+        {"name": "sqlite"},
+        {"type": "python"},
+        {"distro": "debian"},
+    ],
+)
+def test_other_sqlite_findings_still_block(changes):
+    assert policy.evaluate(sqlite_report(**changes), True)[1] == 1
+
+
 @pytest.mark.parametrize("verified", [True, False])
 def test_backport_requires_file_verification(tmp_path, monkeypatch, verified):
     source = tmp_path / "report.json"
