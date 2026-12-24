@@ -49,6 +49,7 @@ from app.utils.subscription_templates import (
     builtin_template,
     lint_override,
     lint_template,
+    template_format_for,
 )
 
 router = APIRouter(
@@ -197,11 +198,12 @@ def preview(request: PreviewRequest, db: DBDep):
     # Same choice, headers and media types as the live link
     # (app/routes/subscription.py). The preview never records a
     # subscription update and never shuffles, so repeated previews match.
-    client, matched = request.client.value, None
+    client, rule, matched = request.client.value, None, None
     if request.client == PreviewClient.auto:
-        client, matched = resolve_client(
+        client, rule = resolve_client(
             settings, request.user_agent, request.accept
         )
+        matched = rule.pattern.pattern if rule else None
         if client is None:
             return PreviewResponse(
                 client="none",
@@ -216,6 +218,7 @@ def preview(request: PreviewRequest, db: DBDep):
                 client=client,
                 status_code=404,
                 matched_rule=matched,
+                min_version=rule.min_version,
                 media_type="application/json",
                 headers={},
                 body='{"detail":"Not Found"}',
@@ -241,22 +244,50 @@ def preview(request: PreviewRequest, db: DBDep):
         user,
         settings,
         client,
+        rule,
         shuffle=False,
         draft_template=(request.draft.model_dump() if request.draft else None),
         host_draft=host_draft,
     )
+    fmt = template_format_for(client)
+    chosen = (
+        db.query(SubscriptionTemplate.name)
+        .filter(
+            SubscriptionTemplate.id == rule.template_id,
+            SubscriptionTemplate.format == fmt.value,
+        )
+        .scalar()
+        if rule and fmt and rule.template_id is not None
+        else None
+    )
+    notes = []
+    if (
+        chosen is not None
+        and request.draft
+        and request.draft.format == fmt
+        and request.draft.template_id != rule.template_id
+    ):
+        notes.append(
+            "The matched rule uses another saved template, so this preview "
+            "does not show your draft."
+        )
+    if settings.shuffle_configs:
+        notes.append(
+            "The live link shuffles the order on each request; this "
+            "preview keeps the stored order."
+        )
     return PreviewResponse(
         client=client,
         matched_rule=matched,
+        min_version=rule.min_version if rule else None,
+        rule_template=chosen,
+        xray_format=(
+            rule.xray_format.value if rule and client == "xray" else None
+        ),
         media_type=config_mimetype[client],
         headers=subscription_headers(user, settings, user.subscription_url),
         body=body,
-        note=(
-            "The live link shuffles the order on each request; this "
-            "preview keeps the stored order."
-            if settings.shuffle_configs
-            else None
-        ),
+        note=" ".join(notes) or None,
     )
 
 
@@ -368,6 +399,9 @@ def update_template(id: int, modify: SubscriptionTemplateModify, db: DBDep):
 
 @router.delete("/{id}")
 def delete_template(id: int, db: DBDep):
+    # Lock the settings row first, as when saving rules, so no rule can
+    # start using this template while it is being deleted.
+    settings = db.query(Settings).with_for_update().first()
     template = db.get(SubscriptionTemplate, id, with_for_update=True)
     if not template:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
@@ -376,6 +410,16 @@ def delete_template(id: int, db: DBDep):
     db.query(DBInboundHost).filter(
         DBInboundHost.xray_template_id == id
     ).update({DBInboundHost.xray_template_id: None})
+    # Rules live in a JSON column: assign a new value so it is saved.
+    subscription = settings.subscription
+    if any(r.get("template_id") == id for r in subscription["rules"]):
+        settings.subscription = {
+            **subscription,
+            "rules": [
+                {**r, "template_id": None} if r.get("template_id") == id else r
+                for r in subscription["rules"]
+            ],
+        }
     db.delete(template)
     db.commit()
     return {}
