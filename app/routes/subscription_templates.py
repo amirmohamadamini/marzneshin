@@ -228,6 +228,7 @@ def preview(request: PreviewRequest, db: DBDep):
             return PreviewResponse(
                 client=client,
                 matched_rule=matched,
+                min_version=rule.min_version if rule else None,
                 media_type=config_mimetype[client],
                 headers={},
                 body=generate_subscription_template(db_user, settings),

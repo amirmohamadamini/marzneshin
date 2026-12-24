@@ -199,7 +199,7 @@ export const PreviewPanel = ({ draft, host, defaultClient = "auto" }: Props) => 
                         {result.rule_template &&
                             ` · ${t("page.subscription-templates.template")}: ${result.rule_template}`}
                         {result.xray_format &&
-                            ` · ${t(`page.settings.subscription-settings.xray-${result.xray_format}`)}`}
+                            ` · ${t("page.settings.subscription-settings.xray-format")}: ${t(`page.settings.subscription-settings.xray-${result.xray_format}`)}`}
                     </p>
                     {result.note && <p className="text-sm">{result.note}</p>}
                     {result.body !== null && (

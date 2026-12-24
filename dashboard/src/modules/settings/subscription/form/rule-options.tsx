@@ -13,7 +13,7 @@ import { useFormContext, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import type { Schema } from "./schema";
 
-const selectStyle = "block h-8 w-full rounded-md border bg-background px-2 text-sm";
+const selectStyle = "block h-8 w-full truncate rounded-md border bg-background py-0 pl-2 pr-8 text-sm";
 
 /** The template format a rule result is built from, if it uses one. */
 export const templateFormatOf = (result: string): TemplateFormat | null => {
