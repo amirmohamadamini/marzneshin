@@ -48,7 +48,7 @@ export type PreviewRequest = {
     user_agent?: string;
     /** The client's Accept header; text/html can select the HTML page. */
     accept?: string;
-    draft?: { format: TemplateFormat; content: string };
+    draft?: { template_id?: number; format: TemplateFormat; content: string };
     host?: HostDraft;
 };
 export type PreviewResult = {
@@ -56,6 +56,10 @@ export type PreviewResult = {
     /** The HTTP status the live link answers with. */
     status_code: number;
     matched_rule: string | null;
+    min_version?: string | null;
+    /** The template the matched rule chose, when it was used. */
+    rule_template?: string | null;
+    xray_format?: "classic" | "flat" | null;
     media_type: string;
     headers: Record<string, string>;
     body: string | null;

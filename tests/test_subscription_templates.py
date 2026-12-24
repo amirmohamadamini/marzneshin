@@ -761,3 +761,329 @@ def test_preview_html_by_empty_rule_has_no_accept_note(
     )
     assert out["client"] == "template" and out["matched_rule"] == ""
     assert out["note"] is None
+
+
+# ------------------------------------------------- templates by app version
+
+from app.models.settings import SubscriptionRule  # noqa: E402
+from app.routes.subscription import rule_matches  # noqa: E402
+
+STOCK_V2RAYNG = r"^v2rayNG/([2-9]|1\.(9|\d{2,})|1\.8\.(1[7-9]|[2-9]\d|\d{3,}))"
+
+
+@pytest.mark.parametrize(
+    "pattern,minimum,agent,expected",
+    [
+        ("^v2rayNG/", "2.4.8", "v2rayNG/2.4.8", True),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/2.4.10", True),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/2.10.0", True),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/3", True),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/2.4.7", False),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/2.4", False),
+        ("^v2rayNG/", "2.4.8", "v2rayNG/1.10.32", False),
+        ("^v2rayNG/", "2.4.0", "v2rayNG/2.4", True),
+        # The pattern may match the name only, or part of the version.
+        ("^v2rayNG", "2.4.8", "v2rayNG/2.4.8", True),
+        (STOCK_V2RAYNG, "2.4.8", "v2rayNG/2.4.8", True),
+        (".*", "2.4.8", "v2rayNG/2.4.9 (Android 15)", True),
+        ("^clash-verge", "2", "clash-verge/v2.0.1", True),
+        ("^SFA", "1.11", "SFA/1.11.4 (Build 2; sing-box 1.11.4)", True),
+        (".*sing-box", "1.12", "SFA/9.9 (Build 2; sing-box 1.11)", False),
+        # No version to compare: the rule does not match.
+        ("^v2rayNG", "1", "v2rayNG", False),
+        ("^v2rayNG", "1", "v2rayNG/dev", False),
+        ("^v2rayNG", None, "v2rayNG", True),
+        ("^x", "1", "x/" + "9" * 5000, True),
+        ("^other", "1", "v2rayNG/2.4.8", False),
+    ],
+)
+def test_min_version(pattern, minimum, agent, expected):
+    rule = SubscriptionRule(
+        pattern=pattern, result="xray", min_version=minimum
+    )
+    assert rule_matches(rule, agent) is expected
+
+
+@pytest.fixture
+def set_rules(use_engine, call, parity_settings):
+    def save(*rules):
+        saved = call("root", "system/settings/subscription")[1]
+        return call(
+            "root",
+            "system/settings/subscription",
+            "PUT",
+            {**saved, "rules": list(rules)},
+        )
+
+    return save
+
+
+def body_for(live, agent):
+    status, _, body = live(f"/sub/alice/{KEY}", agent)
+    assert status == 200
+    return body
+
+
+def add_template(call, name, fmt, content):
+    status, template = call(
+        "root",
+        "subscription-templates",
+        "POST",
+        {"name": name, "format": fmt, "content": content},
+    )
+    assert status == 200, template
+    return template["id"]
+
+
+def xray_template(tag):
+    return json.dumps(
+        {"outbounds": [{"tag": tag, "protocol": "freedom"}], "marker": tag}
+    )
+
+
+def test_rule_template_by_version(call, live, set_rules, use_engine):
+    new = add_template(call, "new", "xray", xray_template("new"))
+    old = add_template(call, "old", "xray", xray_template("old"))
+    host = add_template(call, "host", "xray", xray_template("host"))
+    with Session(use_engine) as db:
+        db.get(InboundHost, 1).xray_template_id = host
+        db.commit()
+    status, saved = set_rules(
+        {
+            "pattern": "^v2rayNG/",
+            "result": "xray",
+            "min_version": "2.4.8",
+            "template_id": new,
+            "xray_format": "flat",
+        },
+        {"pattern": "^v2rayNG/", "result": "xray", "template_id": old},
+        {"pattern": ".*", "result": "xray"},
+    )
+    assert status == 200
+    assert saved["rules"][1] == {
+        "pattern": "^v2rayNG/",
+        "result": "xray",
+        "min_version": None,
+        "template_id": old,
+        "xray_format": "classic",
+    }
+
+    def markers(agent):
+        request = {
+            "username": "alice",
+            "client": "auto",
+            "user_agent": agent,
+        }
+        preview = call(
+            "root", "subscription-templates/preview", "POST", request
+        )[1]
+        assert body_for(live, agent) == preview["body"]
+        return [c["marker"] for c in json.loads(preview["body"])], preview
+
+    # The rule's template replaces the host's own one.
+    found, preview = markers("v2rayNG/2.4.8")
+    assert found == ["new", "new"]
+    assert preview["min_version"] == "2.4.8"
+    assert preview["rule_template"] == "new"
+    assert preview["xray_format"] == "flat"
+    settings = json.loads(preview["body"])[0]["outbounds"][0]["settings"]
+    assert settings["address"] == "one.example.com" and settings["id"]
+    assert "vnext" not in preview["body"]
+
+    found, preview = markers("v2rayNG/2.4.7")
+    assert found == ["old", "old"]
+    assert "vnext" in preview["body"]
+
+    # Without a rule template the host keeps its own.
+    body = body_for(live, "Other/1.0")
+    first, second = json.loads(body)
+    assert first["marker"] == "host" and "marker" not in second
+
+    # Deleting a template sends its rules back to the usual lookup.
+    path = f"subscription-templates/{new}"
+    assert call("root", path, "DELETE")[0] == 200
+    rules = call("root", "system/settings/subscription")[1]["rules"]
+    assert [r["template_id"] for r in rules] == [None, old, None]
+    assert rules[0]["min_version"] == "2.4.8"
+    first, _ = json.loads(body_for(live, "v2rayNG/2.4.8"))
+    assert first["marker"] == "host"
+
+
+def test_rule_template_keeps_host_overrides(call, live, set_rules, use_engine):
+    content = json.loads(builtin_template(TemplateFormat.sing_box)[1])
+    content["marker"] = "sb"
+    sing_box = add_template(call, "sb", "sing-box", json.dumps(content))
+    clash_content = yaml.safe_load(builtin_template(TemplateFormat.clash)[1])
+    clash_content["marker"] = "cl"
+    clash = add_template(call, "cl", "clash", yaml.safe_dump(clash_content))
+    with Session(use_engine) as db:
+        row = db.get(InboundHost, 1)
+        row.sing_box_override = {"extra": "kept"}
+        row.clash_override = {"extra": "kept"}
+        db.commit()
+    assert (
+        set_rules(
+            {"pattern": "^SFA", "result": "sing-box", "template_id": sing_box},
+            {"pattern": "^meta", "result": "clash-meta", "template_id": clash},
+            {"pattern": "^clash", "result": "clash", "template_id": clash},
+        )[0]
+        == 200
+    )
+    body = json.loads(body_for(live, "SFA/1.12"))
+    assert body["marker"] == "sb"
+    assert any(o.get("extra") == "kept" for o in body["outbounds"])
+    for agent in ("meta/1", "clash/1"):
+        body = yaml.safe_load(body_for(live, agent))
+        assert body["marker"] == "cl"
+        assert any(p.get("extra") == "kept" for p in body["proxies"])
+
+
+def test_rules_reject_bad_options(call, set_rules):
+    clash = add_template(
+        call, "c", "clash", builtin_template(TemplateFormat.clash)[1]
+    )
+    rule = {"pattern": "x", "result": "xray"}
+    for extra in (
+        {"template_id": clash},
+        {"template_id": 999},
+        {"template_id": clash, "result": "links"},
+        {"min_version": "2.x"},
+        {"min_version": ""},
+        {"xray_format": "nested"},
+    ):
+        assert set_rules({**rule, **extra})[0] == 422, extra
+    ok = {**rule, "result": "clash-meta", "template_id": clash}
+    assert set_rules(ok)[0] == 200
+
+
+def test_draft_preview_with_rule_template(call, set_rules):
+    used = add_template(call, "used", "xray", xray_template("used"))
+    other = add_template(call, "other", "xray", xray_template("other"))
+    set_rules({"pattern": "^app", "result": "xray", "template_id": used})
+
+    def preview(template_id):
+        result = call(
+            "root",
+            "subscription-templates/preview",
+            "POST",
+            {
+                "username": "alice",
+                "client": "auto",
+                "user_agent": "app",
+                "draft": {
+                    "template_id": template_id,
+                    "format": "xray",
+                    "content": xray_template("draft"),
+                },
+            },
+        )[1]
+        return json.loads(result["body"])[0]["marker"], result["note"]
+
+    assert preview(used) == ("draft", None)
+    for template_id in (other, None):
+        marker, note = preview(template_id)
+        assert marker == "used" and "does not show your draft" in note
+
+
+def flat_outbound(protocol, **options):
+    from v2share.data import V2Data
+
+    from app.utils.subscription_templates import (
+        PanelXrayConfig,
+        flatten_outbound,
+    )
+
+    data = V2Data(
+        protocol,
+        "x",
+        "example.com",
+        443,
+        transport_type="tcp",
+        tls="tls",
+        uuid="00000000-0000-0000-0000-000000000001",
+        password="secret",
+        shadowsocks_method="chacha20-ietf-poly1305",
+        **options,
+    )
+    return flatten_outbound(PanelXrayConfig.create_outbounds(data)[0])
+
+
+@pytest.mark.parametrize(
+    "protocol,credential",
+    [
+        ("vless", "id"),
+        ("vmess", "id"),
+        ("trojan", "password"),
+        ("shadowsocks", "password"),
+    ],
+)
+def test_flat_outbounds(protocol, credential):
+    settings = flat_outbound(protocol)["settings"]
+    assert settings["address"] == "example.com" and settings["port"] == 443
+    assert settings[credential]
+    assert not {"vnext", "servers", "users", "multiplex"} & set(settings)
+
+
+@pytest.mark.parametrize(
+    "legacy,expected",
+    [
+        ((None, None, None), (8, 8, None)),
+        ((4, 16, "allow"), (4, 16, "allow")),
+        ((-1, 16, None), (0, 16, None)),
+        ((4, -1, None), (4, 0, None)),
+        ((-1, -1, None), None),
+    ],
+)
+def test_flat_mux(legacy, expected):
+    from v2share.data import MuxCoolSettings, MuxSettings
+
+    mux = MuxSettings(
+        protocol="mux_cool", mux_cool_settings=MuxCoolSettings(*legacy)
+    )
+    outbound = flat_outbound("vless", mux_settings=mux)
+    assert outbound["mux"]["enabled"]
+    multiplex = outbound["settings"].get("multiplex")
+    if expected is None:
+        assert multiplex is None
+    else:
+        assert (
+            multiplex["maxInnerConns"],
+            multiplex["xudpMaxInnerConns"],
+            multiplex.get("xudpProxyUDP443"),
+        ) == expected
+
+
+def test_flat_rule_migration(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'rules.sqlite3'}")
+    config = alembic_config(engine)
+
+    def rules():
+        with Session(engine) as db:
+            value = db.query(Settings.subscription).one()[0]
+        return value["rules"]
+
+    def store(value):
+        with Session(engine) as db:
+            row = db.query(Settings).one()
+            row.subscription = {**row.subscription, "rules": value}
+            db.commit()
+
+    command.upgrade(config, "3c9e1f7a2b64")
+    before = rules()
+    command.upgrade(config, "5d2a8c6e9f13")
+    after = rules()
+    index = [r["pattern"] for r in before].index(STOCK_V2RAYNG)
+    assert after[index]["min_version"] == "2.4.8"
+    assert after[index]["xray_format"] == "flat"
+    assert after[:index] + after[index + 1 :] == before
+
+    # A rule with a version floor must not widen on an older panel.
+    store([*after, {"pattern": "a", "result": "xray", "template_id": 3}])
+    command.downgrade(config, "3c9e1f7a2b64")
+    assert rules() == [*before, {"pattern": "a", "result": "xray"}]
+
+    edited = [{"pattern": "^v2rayNG/", "result": "xray"}]
+    store(edited)
+    command.upgrade(config, "5d2a8c6e9f13")
+    assert rules() == edited
+    engine.dispose()

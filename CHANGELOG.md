@@ -6,6 +6,7 @@
 - Send Telegram notifications through a Bot API relay or self-hosted server with `TELEGRAM_API_BASE_URL`. `TELEGRAM_PROXY_URL` is now validated and its errors name the real cause.
 - Proxy and Telegram URLs are checked more strictly. A node proxy or `TELEGRAM_PROXY_URL` must name a port from 1 to 65535: port 0, ports above 65535 and an empty port after `:` are refused. `TELEGRAM_API_BASE_URL` is refused when it carries user info, even an empty one such as `https://@host`, or a port outside that range. A node already saved with port 0 must be given a valid port the next time it is edited. If either Telegram setting in `.env` is invalid, the panel logs the reason and turns Telegram notifications off. A proxy password that really is `***` must be typed as `%2A%2A%2A`. See [node proxies](docs/migration.md#node-proxies).
 - Revision `162f0baf374f` adds the optional node proxy column. Back up the current database before updating.
+- Choose a subscription template and Xray format per User-Agent rule, optionally only from an app version up. Revision `5d2a8c6e9f13` adds a rule that fixes Xray configs in v2rayNG 2.4.8 and newer. See [rules by app version](docs/migration.md#subscription-rules-by-app-version).
 
 # v0.8.2
 

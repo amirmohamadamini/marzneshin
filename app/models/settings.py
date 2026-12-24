@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Pattern
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ConfigTypes(StrEnum):
@@ -15,9 +15,26 @@ class ConfigTypes(StrEnum):
     block = "block"
 
 
+class XrayFormat(StrEnum):
+    """How Xray outbounds are written: ``classic`` nests the server under
+    ``settings.vnext`` or ``settings.servers``, which Xray removed after
+    26.11.9; ``flat`` needs Xray 25.10.15 or newer."""
+
+    classic = "classic"
+    flat = "flat"
+
+
 class SubscriptionRule(BaseModel):
     pattern: Pattern
     result: ConfigTypes
+    # Match only clients whose User-Agent names this version or a newer one.
+    min_version: str | None = Field(
+        None, max_length=32, pattern=r"^[0-9]{1,9}(\.[0-9]{1,9}){0,3}$"
+    )
+    # A saved template of the result's format; None uses the usual lookup.
+    template_id: int | None = None
+    # Only used when the result is xray.
+    xray_format: XrayFormat = XrayFormat.classic
 
 
 class SubscriptionSettings(BaseModel):

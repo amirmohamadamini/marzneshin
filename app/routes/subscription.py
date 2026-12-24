@@ -8,7 +8,11 @@ from starlette.responses import HTMLResponse
 from app.db import crud
 from app.db.models import Settings
 from app.dependencies import DBDep, SubUserDep, StartDateDep, EndDateDep
-from app.models.settings import SubscriptionSettings
+from app.models.settings import (
+    SubscriptionRule,
+    SubscriptionSettings,
+    XrayFormat,
+)
 from app.models.system import TrafficUsageSeries
 from app.models.user import UserResponse
 from app.utils.share import (
@@ -35,9 +39,20 @@ config_mimetype = defaultdict(
 )
 
 
-def render_subscription(db_user, user, settings, client, **options) -> str:
-    """The subscription body for a client format, base64-links included."""
+def render_subscription(
+    db_user,
+    user,
+    settings,
+    client,
+    rule: SubscriptionRule | None = None,
+    **options,
+) -> str:
+    """The subscription body for a client format, base64-links included.
+    ``rule`` is the User-Agent rule that chose the format, if one did."""
     options.setdefault("shuffle", settings.shuffle_configs)
+    if rule is not None:
+        options["rule_template_id"] = rule.template_id
+        options["flat_xray"] = rule.xray_format == XrayFormat.flat
     return generate_subscription(
         user=db_user,
         config_format="links" if client == "base64-links" else client,
@@ -49,10 +64,37 @@ def render_subscription(db_user, user, settings, client, **options) -> str:
     )
 
 
+# "v2rayNG/2.4.8", "clash-verge/v2.0.1", "Some App 1.2". A digit inside a
+# name, as in "v2rayNG", is not a version.
+VERSION = re.compile(r"[/\s]v?([0-9]{1,9}(?:\.[0-9]{1,9}){0,3})")
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def rule_matches(rule: SubscriptionRule, user_agent: str) -> bool:
+    match = re.match(rule.pattern, user_agent)
+    if match is None:
+        return False
+    if rule.min_version is None:
+        return True
+    # Take the version of the app the pattern names: the first one that
+    # ends at or after the matched text. A pattern may match part of it.
+    versions = list(VERSION.finditer(user_agent))
+    if not versions:
+        return False
+    found = next((v for v in versions if v.end() >= match.end()), versions[0])
+    return _version_key(found.group(1)) >= _version_key(rule.min_version)
+
+
 def resolve_client(
     settings: SubscriptionSettings, user_agent: str, accept: str
-) -> tuple[str | None, str | None]:
-    """Pick what a subscription link returns, as (client, matched pattern).
+) -> tuple[str | None, SubscriptionRule | None]:
+    """Pick what a subscription link returns, as (client, matched rule).
 
     A browser (an Accept header containing text/html) gets the HTML page
     when template_on_acceptance is on, before any rule is checked. Else the
@@ -62,8 +104,8 @@ def resolve_client(
     if settings.template_on_acceptance and "text/html" in accept:
         return "template", None
     for rule in settings.rules:
-        if re.match(rule.pattern, user_agent):
-            return rule.result.value, rule.pattern.pattern
+        if rule_matches(rule, user_agent):
+            return rule.result.value, rule
     return None, None
 
 
@@ -115,7 +157,7 @@ def user_subscription(
         db.query(Settings.subscription).first()[0]
     )
 
-    client, _ = resolve_client(
+    client, rule = resolve_client(
         subscription_settings,
         user_agent,
         request.headers.get("Accept", ""),
@@ -129,7 +171,9 @@ def user_subscription(
     if client is None:
         return None
 
-    conf = render_subscription(db_user, user, subscription_settings, client)
+    conf = render_subscription(
+        db_user, user, subscription_settings, client, rule
+    )
     return Response(
         content=conf,
         media_type=config_mimetype[client],

@@ -35,6 +35,7 @@ from app.models.proxy import (
     MuxSettings,
 )
 from app.models.settings import SubscriptionSettings
+from app.models.subscription_template import TemplateFormat
 from app.models.user import UserResponse, UserExpireStrategy
 from app.templates import render_template
 from app.utils.subscription_templates import (
@@ -43,6 +44,7 @@ from app.utils.subscription_templates import (
     XRAY_TEMPLATE_ATTR,
     default_template,
     make_handler,
+    rule_template,
     template_contents,
     template_format_for,
 )
@@ -91,13 +93,21 @@ def generate_subscription(
     shuffle: bool = False,
     draft_template: dict | None = None,
     host_draft: dict | None = None,
+    rule_template_id: int | None = None,
+    flat_xray: bool = False,
 ) -> str:
     """Build a subscription body.
+
+    ``rule_template_id`` and ``flat_xray`` come from the User-Agent rule that
+    matched. The rule's template replaces the panel default and, for Xray,
+    each host's own template: the rule knows what the app can read.
 
     ``draft_template`` (``{"format", "content"}``) and ``host_draft``
     (``{"host_id", "xray_template_id", "sing_box_override",
     "clash_override"}``) let the panel preview unsaved edits; they are never
-    passed for real subscription requests.
+    passed for real subscription requests. A draft with a ``template_id``
+    stands in for that template when the rule picks it, else a draft stands
+    in for the panel default.
     """
     extra_data = UserResponse.model_validate(user).model_dump(
         exclude={"subscription_url", "services", "inbounds"}
@@ -109,15 +119,31 @@ def generate_subscription(
 
     template_format = template_format_for(config_format)
 
+    use_host_templates = True
+
     with GetDB() as db:
         if template_format is None:
             subscription_handler = subscription_handlers[config_format]()
         else:
-            if draft_template and draft_template["format"] == template_format:
-                template = draft_template["content"]
+            draft = (
+                draft_template
+                if draft_template
+                and draft_template["format"] == template_format
+                else None
+            )
+            own = rule_template(db, template_format, rule_template_id)
+            if own is not None:
+                use_host_templates = False
+                if draft and draft.get("template_id") == rule_template_id:
+                    own = draft["content"]
+                template = own
+            elif draft:
+                template = draft["content"]
             else:
                 template = default_template(db, template_format)
             subscription_handler = make_handler(config_format, template)
+            if template_format == TemplateFormat.xray:
+                subscription_handler.flat = flat_xray
 
         if use_placeholder:
             placeholder_config = V2Data(
@@ -135,6 +161,7 @@ def generate_subscription(
                 chaining_support=subscription_handler.chaining_support,
                 db=db,
                 host_draft=host_draft,
+                use_host_templates=use_host_templates,
             )
 
     subscription_handler.add_proxies(configs)
@@ -247,6 +274,7 @@ def generate_user_configs(
     chaining_support: bool,
     db,
     host_draft: dict | None = None,
+    use_host_templates: bool = True,
 ) -> Union[List, str]:
     salt = secrets.token_hex(8)
     configs = []
@@ -265,8 +293,12 @@ def generate_user_configs(
                 "clash_override",
             )
         }
-    xray_templates = template_contents(
-        db, (c["xray_template_id"] for c in choices.values())
+    xray_templates = (
+        template_contents(
+            db, (c["xray_template_id"] for c in choices.values())
+        )
+        if use_host_templates
+        else {}
     )
 
     for host in hosts:

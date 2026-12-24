@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app.db import crud, quotas
-from app.db.models import Admin as DBAdmin, Settings
+from app.db.models import Admin as DBAdmin, Settings, SubscriptionTemplate
 from app.db.models import Node
 from app.dependencies import (
     DBDep,
@@ -21,6 +21,7 @@ from app.models.system import (
     SystemStatsOverview,
     TrafficUsageSeries,
 )
+from app.utils.subscription_templates import template_format_for
 
 router = APIRouter(tags=["System"], prefix="/system")
 
@@ -30,11 +31,36 @@ def get_subscription_settings(db: DBDep, admin: SudoAdminDep):
     return db.query(Settings.subscription).first()[0]
 
 
+def _check_rule_templates(db, settings: SubscriptionSettings):
+    """Each rule's template must exist and be of the rule's format."""
+    ids = {r.template_id for r in settings.rules if r.template_id is not None}
+    if not ids:
+        return
+    formats = dict(
+        db.query(SubscriptionTemplate.id, SubscriptionTemplate.format)
+        .filter(SubscriptionTemplate.id.in_(ids))
+        .all()
+    )
+    for number, rule in enumerate(settings.rules, 1):
+        if rule.template_id is None:
+            continue
+        expected = template_format_for(rule.result.value)
+        if expected is None or formats.get(rule.template_id) != expected:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Rule {number}: template_id is not a "
+                f"{rule.result.value} template",
+            )
+
+
 @router.put("/settings/subscription", response_model=SubscriptionSettings)
 def update_subscription_settings(
     db: DBDep, modifications: SubscriptionSettings, admin: SudoAdminDep
 ):
-    settings = db.query(Settings).first()
+    # The lock keeps a template from being deleted between the check and the
+    # save (see delete_template).
+    settings = db.query(Settings).with_for_update().first()
+    _check_rule_templates(db, modifications)
     settings.subscription = modifications.model_dump(mode="json")
     db.commit()
     return settings.subscription

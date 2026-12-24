@@ -97,6 +97,8 @@ class OverrideLintRequest(BaseModel):
 
 
 class TemplateDraft(BaseModel):
+    # The saved template being edited, so a rule that uses it gets the draft.
+    template_id: int | None = None
     format: TemplateFormat
     content: str = Field(max_length=TEMPLATE_MAX_BYTES)
 
@@ -125,6 +127,11 @@ class PreviewResponse(BaseModel):
     # The HTTP status the live link answers with (404 for blocked clients).
     status_code: int = 200
     matched_rule: str | None = None
+    # What the matched rule adds: its version floor, the name of its template
+    # when that template was used, and how Xray outbounds are written.
+    min_version: str | None = None
+    rule_template: str | None = None
+    xray_format: str | None = None
     media_type: str
     headers: dict[str, str]
     body: str | None

@@ -5,10 +5,14 @@ parsed with ``json.loads`` or ``yaml.safe_load`` and never rendered with
 Jinja, so nothing an admin types can run code on the panel.
 
 Lookup order for each client format:
-    1. the host's own choice (Xray template, or a sing-box/Clash override)
-    2. the panel default saved in the database
-    3. the file named in ``.env`` (``*_SUBSCRIPTION_TEMPLATE``)
-    4. the file bundled with the panel (or v2share for Clash)
+    1. the template of the User-Agent rule that matched
+    2. the host's own Xray template
+    3. the panel default saved in the database
+    4. the file named in ``.env`` (``*_SUBSCRIPTION_TEMPLATE``)
+    5. the file bundled with the panel (or v2share for Clash)
+
+A host's sing-box or Clash override patches its own outbound whichever
+template is used.
 """
 
 import copy
@@ -302,8 +306,49 @@ def _apply(node: dict, override, fmt: TemplateFormat) -> dict:
 # -------------------------------------------------------------- renderers
 
 
+# Defaults of the old "mux" object, where a negative number turns a pool off.
+LEGACY_MUX_CONCURRENCY = 8
+
+
+def _multiplex(mux: dict) -> dict | None:
+    """Translate the old outbound ``mux`` object to ``settings.multiplex``."""
+    tcp = mux.get("concurrency") or LEGACY_MUX_CONCURRENCY
+    # Without its own value, UDP shared the TCP limit.
+    udp = mux.get("xudpConcurrency") or tcp
+    tcp, udp = max(tcp, 0), max(udp, 0)
+    if not mux.get("enabled") or not (tcp or udp):
+        return None
+    result = {"maxInnerConns": tcp, "xudpMaxInnerConns": udp}
+    if mux.get("xudpProxyUDP443"):
+        result["xudpProxyUDP443"] = mux["xudpProxyUDP443"]
+    return result
+
+
+def flatten_outbound(outbound: dict) -> dict:
+    """Move the server of a generated outbound directly into ``settings``.
+
+    Xray removed ``settings.vnext`` and ``settings.servers`` after 26.11.9.
+    The old ``mux`` object stays next to its replacement: newer cores ignore
+    the first and older ones the second.
+    """
+    settings = outbound.get("settings", {})
+    if "vnext" in settings:
+        server = dict(settings["vnext"][0])
+        user = server.pop("users")[0]
+        flat = {**server, **user}
+        if multiplex := _multiplex(outbound.get("mux") or {}):
+            flat["multiplex"] = multiplex
+    elif "servers" in settings:
+        flat = settings["servers"][0]
+    else:
+        return outbound
+    return {**outbound, "settings": flat}
+
+
 class PanelXrayConfig(XrayConfig):
     """Xray renderer taking template text, with a template per host."""
+
+    flat = False
 
     def __init__(self, template: str, swallow_errors=True):
         self.config = []
@@ -332,12 +377,14 @@ class PanelXrayConfig(XrayConfig):
                         data.remark,
                     )
             template = copy.deepcopy(template)
+            outbounds = self.create_outbounds(data)
+            if self.flat:
+                outbounds = [flatten_outbound(o) for o in outbounds]
             xray_configs.append(
                 {
                     **template,
                     "remarks": data.remark,
-                    "outbounds": self.create_outbounds(data)
-                    + template.get("outbounds", []),
+                    "outbounds": outbounds + template.get("outbounds", []),
                 }
             )
         return json.dumps(xray_configs, indent=4)
@@ -422,6 +469,31 @@ def default_template(db, fmt: TemplateFormat) -> str:
             return row[0]
         logger.warning("Default %s template is invalid, using built-in", fmt)
     return builtin_template(fmt)[1]
+
+
+def rule_template(db, fmt: TemplateFormat, template_id) -> str | None:
+    """The template a User-Agent rule names, or None to use the usual
+    lookup: no template set, or it is gone, invalid or of another format."""
+    from app.db.models import SubscriptionTemplate
+
+    if template_id is None:
+        return None
+    row = (
+        db.query(SubscriptionTemplate.content)
+        .filter(
+            SubscriptionTemplate.id == template_id,
+            SubscriptionTemplate.format == fmt.value,
+        )
+        .first()
+    )
+    if row is None or _parse(fmt, row[0])[1]:
+        logger.warning(
+            "Template %s of a User-Agent rule is missing or invalid, "
+            "using the default",
+            template_id,
+        )
+        return None
+    return row[0]
 
 
 def template_contents(db, ids) -> dict[int, str]:
