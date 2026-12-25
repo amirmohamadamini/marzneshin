@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -8,6 +8,7 @@ from app.db import crud, User, GetDB
 from app.db.models import Service
 from app.models.admin import Admin, oauth2_scheme
 from app.utils.auth import get_admin_payload
+from app.utils.system import naive_utc
 
 
 def get_db():
@@ -79,9 +80,7 @@ def get_user(
     db: Annotated[Session, Depends(get_db)],
 ):
     db_user = crud.get_user(db, username)
-    if not (
-        admin.is_sudo or (db_user and db_user.admin.username == admin.username)
-    ):
+    if not (admin.is_sudo or (db_user and db_user.admin_id == admin.id)):
         raise HTTPException(status_code=403, detail="You're not allowed")
 
     if not db_user:
@@ -97,20 +96,46 @@ def user_modification_access(
         raise HTTPException(status_code=403, detail="You're not allowed")
 
 
-def parse_start_date(start: str | None = None):
-    if not start:
-        return datetime.fromtimestamp(
-            datetime.utcnow().timestamp() - 30 * 24 * 3600
+MAX_USAGE_RANGE = timedelta(days=400)
+
+
+def _parse_date(value: str, name: str) -> datetime:
+    try:
+        return naive_utc(datetime.fromisoformat(value))
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail=f"{name} is not a valid ISO 8601 date"
         )
-    else:
-        return datetime.fromisoformat(start)
 
 
 def parse_end_date(end: str | None = None):
+    now = datetime.utcnow()
     if not end:
-        return datetime.utcnow()
-    else:
-        return datetime.fromisoformat(end)
+        return now
+    end_date = _parse_date(end, "end")
+    if end_date - now > MAX_USAGE_RANGE:
+        raise HTTPException(status_code=422, detail="end is too late")
+    return end_date
+
+
+def parse_start_date(
+    end_date: Annotated[datetime, Depends(parse_end_date)],
+    start: str | None = None,
+):
+    if not start:
+        try:
+            return end_date - timedelta(days=30)
+        except OverflowError:
+            raise HTTPException(status_code=422, detail="end is too early")
+    start_date = _parse_date(start, "start")
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="end is before start")
+    if end_date - start_date > MAX_USAGE_RANGE:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The range is over {MAX_USAGE_RANGE.days} days",
+        )
+    return start_date
 
 
 def get_service(id: int, db: Annotated[Session, Depends(get_db)]):

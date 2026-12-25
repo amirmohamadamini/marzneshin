@@ -89,17 +89,6 @@ AUTH_GENERATION_ALGORITHM = config(
     default=AuthAlgorithm.XXH128,
 )
 
-# recurrent notifications
-
-# timeout between each retry of sending a notification in seconds
-RECURRENT_NOTIFICATIONS_TIMEOUT = config(
-    "RECURRENT_NOTIFICATIONS_TIMEOUT", default=180, cast=int
-)
-# how many times to try after ok response not received after sending a notifications
-NUMBER_OF_RECURRENT_NOTIFICATIONS = config(
-    "NUMBER_OF_RECURRENT_NOTIFICATIONS", default=3, cast=int
-)
-
 # sends a notification when the user uses this much of their data
 NOTIFY_REACHED_USAGE_PERCENT = config(
     "NOTIFY_REACHED_USAGE_PERCENT", default=80, cast=int
@@ -107,10 +96,6 @@ NOTIFY_REACHED_USAGE_PERCENT = config(
 
 # sends a notification when there is n days left of their service
 NOTIFY_DAYS_LEFT = config("NOTIFY_DAYS_LEFT", default=3, cast=int)
-
-DISABLE_RECORDING_NODE_USAGE = config(
-    "DISABLE_RECORDING_NODE_USAGE", cast=bool, default=False
-)
 
 TASKS_RECORD_USER_USAGES_INTERVAL = config(
     "TASKS_RECORD_USER_USAGES_INTERVAL", default=30, cast=int

@@ -304,21 +304,24 @@ def host_generated(host_id: int, db: DBDep, username: str | None = None):
         db_user = crud.get_user(db, username)
         if not db_user:
             raise HTTPException(status_code=404, detail="User not found")
-        key, user_id = db_user.key, db_user.id
+        key = db_user.key
         extra = UserResponse.model_validate(db_user).model_dump(
             exclude={"subscription_url", "services", "inbounds"}
         )
     else:
-        key, user_id = "0" * 32, 1
+        key = "0" * 32
         extra = {"username": "preview", "used_traffic": 0, "is_active": True}
 
     chained = [c.chained_host for c in host.chain]
-    if any(h.protocol in REMOVED_PROTOCOLS for h in [host, *chained]):
+    # Nothing is generated for a host whose next hop was deleted.
+    if None in chained or any(
+        h.protocol in REMOVED_PROTOCOLS for h in [host, *chained]
+    ):
         return HostGenerated(
             xray=None, sing_box=None, clash=None, clash_meta=None
         )
     data = create_config(
-        host, key, setup_format_variables(extra), "preview", user_id, chained
+        host, key, setup_format_variables(extra), "preview", chained
     )
 
     def supported(handler):

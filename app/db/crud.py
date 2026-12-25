@@ -3,9 +3,19 @@ import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from itertools import batched
 from typing import List, Optional, Tuple, Union
 
-from sqlalchemy import and_, update, select, func, cast, Date, or_, case
+from sqlalchemy import (
+    Date,
+    and_,
+    case,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Session
 
 from app.db import quotas
@@ -14,6 +24,7 @@ from app.db.models import (
     TLS,
     Admin,
     Node,
+    NodeUsage,
     NodeUserUsage,
     InboundHost,
     Service,
@@ -21,6 +32,7 @@ from app.db.models import (
     User,
     Backend,
     HostChain,
+    hosts_services,
 )
 from app.models.admin import AdminCreate, AdminPartialModify
 from app.models.node import (
@@ -95,10 +107,9 @@ def ensure_node_inbounds(db: Session, inbounds: List[Inbound], node_id: int):
     for tag in current_tags:
         if tag not in updated_tags:
             tag_deletions.add(tag)
-    removals = db.query(Inbound).where(
-        and_(Inbound.node_id == node_id, Inbound.tag.in_(tag_deletions))
-    )
-    for i in removals:
+    removed = and_(Inbound.node_id == node_id, Inbound.tag.in_(tag_deletions))
+    unchain_hosts(db, InboundHost.inbound.has(removed))
+    for i in db.query(Inbound).where(removed):
         db.delete(i)
 
     for inb in inbounds:
@@ -148,6 +159,23 @@ def get_node_users(
     return query.all()
 
 
+def get_users_node_ids(db: Session, user_ids) -> set[int]:
+    """The nodes that serve at least one of these users."""
+    node_ids = set()
+    # Leave room below SQLite's 999 bind parameters.
+    for batch in batched(user_ids, 900):
+        node_ids.update(
+            db.scalars(
+                select(Inbound.node_id)
+                .join(Inbound.services)
+                .join(Service.users)
+                .where(User.id.in_(batch), Inbound.node_id.is_not(None))
+                .distinct()
+            )
+        )
+    return node_ids
+
+
 def get_hosts_for_user(session, user_id):
     # Fetch the user object (assumes relationships are properly set up in the model)
     user = session.query(User).filter(User.id == user_id).one()
@@ -185,10 +213,6 @@ def get_hosts_for_user(session, user_id):
     return result_query.all()
 
 
-def get_all_inbounds(db: Session):
-    return db.query(Inbound).all()
-
-
 def get_inbound(db: Session, inbound_id: int) -> Inbound | None:
     return db.query(Inbound).filter(Inbound.id == inbound_id).first()
 
@@ -197,133 +221,116 @@ def get_host(db: Session, host_id) -> InboundHost:
     return db.query(InboundHost).filter(InboundHost.id == host_id).first()
 
 
-def add_host(db: Session, inbound: Inbound | None, host: InboundHostModify):
-    host = InboundHost(
-        remark=host.remark,
-        address=host.address,
-        host_network=host.network,
-        host_protocol=host.protocol,
-        uuid=host.uuid,
-        password=host.password,
-        port=host.port,
-        path=host.path,
-        sni=host.sni,
-        host=host.host,
-        security=host.security,
-        alpn=host.alpn.value,
-        fingerprint=host.fingerprint,
-        fragment=host.fragment.model_dump() if host.fragment else None,
-        udp_noises=(
-            [noise.model_dump() for noise in host.noise]
-            if host.noise
-            else None
-        ),
-        header_type=host.header_type,
-        reality_public_key=host.reality_public_key,
-        reality_short_ids=host.reality_short_ids,
-        flow=host.flow,
-        shadowtls_version=host.shadowtls_version,
-        shadowsocks_method=host.shadowsocks_method,
-        splithttp_settings=(
-            host.splithttp_settings.model_dump()
-            if host.splithttp_settings
-            else None
-        ),
-        early_data=host.early_data,
-        http_headers=host.http_headers,
-        mtu=host.mtu,
-        dns_servers=host.dns_servers,
-        allowed_ips=host.allowed_ips,
-        mux_settings=(
-            host.mux_settings.model_dump() if host.mux_settings else None
-        ),
-        allowinsecure=host.allowinsecure,
-        weight=host.weight,
-        xray_template_id=host.xray_template_id,
-        sing_box_override=host.sing_box_override,
-        clash_override=host.clash_override,
-        universal=host.universal,
-        services=(
-            db.query(Service).filter(Service.id.in_(host.service_ids)).all()
-        ),
-        chain=[
-            HostChain(chained_host_id=ch[0])
-            for ch in db.query(InboundHost.id)
-            .filter(InboundHost.id.in_(host.chain_ids))
-            .all()
-        ],
-    )
-    if inbound:
-        inbound.hosts.append(host)
-    else:
-        db.add(host)
-    db.commit()
-    db.refresh(host)
-    return host
+# Host fields saved under the same name they have in the API.
+_HOST_FIELDS = (
+    "remark",
+    "address",
+    "uuid",
+    "password",
+    "port",
+    "path",
+    "sni",
+    "host",
+    "security",
+    "fingerprint",
+    "header_type",
+    "reality_public_key",
+    "reality_short_ids",
+    "flow",
+    "shadowtls_version",
+    "shadowsocks_method",
+    "early_data",
+    "http_headers",
+    "mtu",
+    "dns_servers",
+    "allowed_ips",
+    "allowinsecure",
+    "weight",
+    "xray_template_id",
+    "sing_box_override",
+    "clash_override",
+    "universal",
+)
 
 
-def update_host(db: Session, db_host: InboundHost, host: InboundHostModify):
-    db_host.remark = host.remark
-    db_host.address = host.address
-    db_host.uuid = host.uuid
-    db_host.password = host.password
+def _apply_host(db: Session, db_host: InboundHost, host: InboundHostModify):
+    for field in _HOST_FIELDS:
+        setattr(db_host, field, getattr(host, field))
     db_host.host_network = host.network
     db_host.host_protocol = host.protocol
-    db_host.port = host.port
-    db_host.path = host.path
-    db_host.sni = host.sni
-    db_host.host = host.host
-    db_host.security = host.security
     db_host.alpn = host.alpn.value
-    db_host.fingerprint = host.fingerprint
+    # Subscriptions list only hosts where this is false, so never save null.
+    db_host.is_disabled = bool(host.is_disabled)
     db_host.fragment = host.fragment.model_dump() if host.fragment else None
-    db_host.mux_settings = (
-        host.mux_settings.model_dump() if host.mux_settings else None
-    )
-    db_host.is_disabled = host.is_disabled
-    db_host.allowinsecure = host.allowinsecure
     db_host.udp_noises = (
         [noise.model_dump() for noise in host.noise] if host.noise else None
     )
-    db_host.header_type = host.header_type
-    db_host.reality_public_key = host.reality_public_key
-    db_host.reality_short_ids = host.reality_short_ids
-    db_host.flow = host.flow
-    db_host.shadowtls_version = host.shadowtls_version
-    db_host.shadowsocks_method = host.shadowsocks_method
     db_host.splithttp_settings = (
         host.splithttp_settings.model_dump()
         if host.splithttp_settings
         else None
     )
-    db_host.early_data = host.early_data
-
-    chain_ids = [
-        int(i[0])
-        for i in db.query(InboundHost.id)
-        .filter(InboundHost.id.in_(host.chain_ids))
-        .all()
-    ]
-    chain_nodes = [
-        HostChain(host_id=db_host.id, chained_host_id=chain_id)
-        for chain_id in chain_ids
-    ]
-    db_host.chain = chain_nodes
-    db_host.http_headers = host.http_headers
-    db_host.mtu = host.mtu
-    db_host.dns_servers = host.dns_servers
-    db_host.allowed_ips = host.allowed_ips
-    db_host.universal = host.universal
+    db_host.mux_settings = (
+        host.mux_settings.model_dump() if host.mux_settings else None
+    )
     db_host.services = (
         db.query(Service).filter(Service.id.in_(host.service_ids)).all()
     )
-    db_host.weight = host.weight
-    db_host.xray_template_id = host.xray_template_id
-    db_host.sing_box_override = host.sing_box_override
-    db_host.clash_override = host.clash_override
+    existing = set(
+        db.scalars(
+            select(InboundHost.id).where(
+                InboundHost.id.in_(host.chain_ids or ())
+            )
+        )
+    )
+    # The order is the route; a repeated host counts once.
+    chain_ids = [
+        i for i in dict.fromkeys(host.chain_ids or ()) if i in existing
+    ]
+    # chain_ids cannot show a deleted hop. Saving the same ids must keep that
+    # gap, or the host would be sent without the hop. Null always clears.
+    if host.chain_ids is None or chain_ids != db_host.chain_ids:
+        db_host.chain = [HostChain(chained_host_id=i) for i in chain_ids]
+
+
+def add_host(db: Session, inbound: Inbound | None, host: InboundHostModify):
+    db_host = InboundHost()
+    _apply_host(db, db_host, host)
+    if inbound:
+        inbound.hosts.append(db_host)
+    else:
+        db.add(db_host)
     db.commit()
     db.refresh(db_host)
     return db_host
+
+
+def update_host(db: Session, db_host: InboundHost, host: InboundHostModify):
+    _apply_host(db, db_host, host)
+    db.commit()
+    db.refresh(db_host)
+    return db_host
+
+
+def unchain_hosts(db: Session, *criteria):
+    """Clear every chain step that points to a matching host. Run it before
+    deleting the hosts: the step stays, so the chain is known to be broken."""
+    db.execute(
+        update(HostChain)
+        .where(
+            HostChain.chained_host_id.in_(
+                select(InboundHost.id).where(*criteria)
+            )
+        )
+        .values(chained_host_id=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def remove_host(db: Session, db_host: InboundHost):
+    unchain_hosts(db, InboundHost.id == db_host.id)
+    db.delete(db_host)
+    db.commit()
 
 
 def get_user(db: Session, username: str):
@@ -423,24 +430,20 @@ def get_user_total_usage(
 ):
     usages = defaultdict(int)
 
-    query = db.query(
-        (
-            cast(NodeUserUsage.created_at, Date).label("day")
-            if per_day
-            else NodeUserUsage.created_at
-        ),
-        func.sum(NodeUserUsage.used_traffic),
-    ).filter(
+    # SQLite has no date type to cast to; date() works on every engine.
+    bucket = (
+        func.date(NodeUserUsage.created_at, type_=Date)
+        if per_day
+        else NodeUserUsage.created_at
+    )
+    query = db.query(bucket, func.sum(NodeUserUsage.used_traffic)).filter(
         and_(
             NodeUserUsage.user_id == user.id,
             NodeUserUsage.created_at >= start,
             NodeUserUsage.created_at <= end,
         )
     )
-    if per_day:
-        query = query.group_by(cast(NodeUserUsage.created_at, Date))
-    else:
-        query = query.group_by(NodeUserUsage.created_at)
+    query = query.group_by(bucket)
 
     for date, used_traffic in query:
         if per_day:
@@ -454,8 +457,8 @@ def get_user_total_usage(
             )
 
     result = TrafficUsageSeries(usages=[])
-    current = start.astimezone(timezone.utc).replace(
-        minute=0, second=0, microsecond=0
+    current = start.replace(
+        minute=0, second=0, microsecond=0, tzinfo=timezone.utc
     )
     if per_day:
         current = current.replace(hour=0)
@@ -503,8 +506,8 @@ def get_total_usages(
         usages[timestamp] += int(used_traffic)
 
     result = TrafficUsageSeries(usages=[], total=0)
-    current = start.astimezone(timezone.utc).replace(
-        minute=0, second=0, microsecond=0
+    current = start.replace(
+        minute=0, second=0, microsecond=0, tzinfo=timezone.utc
     )
 
     while current <= end.replace(tzinfo=timezone.utc):
@@ -562,6 +565,7 @@ def get_stats_overview(
         row.expired += expired
         row.limited += limited
 
+    # pylint: disable-next=assignment-from-no-return
     recorded_traffic = func.coalesce(func.sum(NodeUserUsage.used_traffic), 0)
     usage = db.query(NodeUserUsage).filter(
         NodeUserUsage.created_at >= start, NodeUserUsage.created_at <= now
@@ -691,7 +695,7 @@ def get_user_usages(
     start: datetime,
     end: datetime,
 ) -> UserUsageSeriesResponse:
-    usages = defaultdict(dict)
+    usages = defaultdict(lambda: defaultdict(int))
 
     cond = and_(
         NodeUserUsage.user_id == db_user.id,
@@ -699,28 +703,36 @@ def get_user_usages(
         NodeUserUsage.created_at <= end,
     )
 
-    for v in db.query(NodeUserUsage).filter(cond):
-        timestamp = v.created_at.replace(tzinfo=timezone.utc).timestamp()
-        usages[v.node_id][timestamp] = v.used_traffic
-
-    node_ids = list(usages.keys())
-    nodes = db.query(Node).where(Node.id.in_(node_ids))
-    node_id_names = {node.id: node.name for node in nodes}
+    # Usage of all deleted nodes is one series without a node id.
+    rows = (
+        db.query(
+            NodeUserUsage.created_at,
+            NodeUserUsage.used_traffic,
+            Node.id,
+            Node.name,
+        )
+        .outerjoin(Node, Node.id == NodeUserUsage.node_id)
+        .filter(cond)
+    )
+    for created_at, used_traffic, node_id, name in rows:
+        timestamp = created_at.replace(tzinfo=timezone.utc).timestamp()
+        node = (node_id, "Deleted node" if node_id is None else name)
+        usages[node][timestamp] += used_traffic or 0
 
     result = UserUsageSeriesResponse(
         username=db_user.username, node_usages=[], total=0
     )
 
-    for node_id, rows in usages.items():
+    for (node_id, name), hours in usages.items():
         node_usages = UserNodeUsageSeries(
-            node_id=node_id, node_name=node_id_names[node_id], usages=[]
+            node_id=node_id, node_name=name, usages=[]
         )
-        current = start.astimezone(timezone.utc).replace(
-            minute=0, second=0, microsecond=0
+        current = start.replace(
+            minute=0, second=0, microsecond=0, tzinfo=timezone.utc
         )
 
-        while current <= end:
-            usage = rows.get(current.timestamp()) or 0
+        while current <= end.replace(tzinfo=timezone.utc):
+            usage = hours.get(current.timestamp()) or 0
             node_usages.usages.append((int(current.timestamp()), usage))
             current += timedelta(hours=1)
             result.total += usage
@@ -1040,6 +1052,11 @@ def update_service(
 
 
 def remove_service(db: Session, db_service: Service):
+    db.execute(
+        delete(hosts_services).where(
+            hosts_services.c.service_id == db_service.id
+        )
+    )
     db.delete(db_service)
     db.commit()
     return db_service
@@ -1097,8 +1114,8 @@ def get_node_usage(
         )
 
     result = TrafficUsageSeries(usages=[], total=0)
-    current = start.astimezone(timezone.utc).replace(
-        minute=0, second=0, microsecond=0
+    current = start.replace(
+        minute=0, second=0, microsecond=0, tzinfo=timezone.utc
     )
 
     while current <= end.replace(tzinfo=timezone.utc):
@@ -1116,6 +1133,7 @@ def create_node(db: Session, node: NodeCreate):
         address=node.address,
         port=node.port,
         connection_backend=node.connection_backend,
+        usage_coefficient=node.usage_coefficient,
         proxy_url=node.proxy_url,
     )
 
@@ -1126,6 +1144,16 @@ def create_node(db: Session, node: NodeCreate):
 
 
 def remove_node(db: Session, dbnode: Node):
+    # Keep the history without loading it: a node can have millions of rows.
+    for usage in (NodeUserUsage, NodeUsage):
+        db.execute(
+            update(usage)
+            .where(usage.node_id == dbnode.id)
+            .values(node_id=None)
+            .execution_options(synchronize_session=False)
+        )
+    # Deleting the node also deletes its inbounds and their hosts.
+    unchain_hosts(db, InboundHost.inbound.has(Inbound.node_id == dbnode.id))
     db.delete(dbnode)
     db.commit()
     return dbnode
@@ -1148,7 +1176,7 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
     else:
         dbnode.status = NodeStatus.unhealthy
 
-    if modify.usage_coefficient:
+    if modify.usage_coefficient is not None:
         dbnode.usage_coefficient = modify.usage_coefficient
 
     if modify.connection_backend:

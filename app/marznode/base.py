@@ -5,7 +5,7 @@ from abc import ABC
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..models.node import NodeStatus
-from .marznode_pb2 import (
+from .marznode_pb2 import (  # pylint: disable=no-name-in-module
     UserData,
     UsersData,
     Empty,
@@ -25,13 +25,13 @@ class MarzNodeBase(ABC):
         self.usage_coefficient = usage_coefficient
         self._updates_queue = asyncio.Queue(queue_limit)
         self._cleanup_revision = 0
+        self._sent_revision = 0
         self._sync_lock = asyncio.Lock()
         self._streaming_task = None
         self.synced = False
         self._unhealthy_reported = False
 
     async def _stop_stream(self):
-        self.synced = False
         if self._streaming_task is not None:
             self._streaming_task.cancel()
             await asyncio.gather(self._streaming_task, return_exceptions=True)
@@ -39,6 +39,7 @@ class MarzNodeBase(ABC):
 
     async def _disconnect(self):
         async with self._sync_lock:
+            self.synced = False
             await self._stop_stream()
 
     async def _ensure_stream(self):
@@ -49,6 +50,7 @@ class MarzNodeBase(ABC):
                 and not self._streaming_task.done()
             ):
                 return
+            self.synced = False
             await self._stop_stream()
             await self._sync()
             self._streaming_task = asyncio.create_task(self._run_stream())
@@ -118,25 +120,39 @@ class MarzNodeBase(ABC):
         if revision != self._cleanup_revision:
             # A cleanup committed while reconnecting. Let the monitor retry.
             raise RuntimeError("Snapshot superseded by cleanup")
+        self._sent_revision = revision
         self.synced = True
 
     async def sync_after_cleanup(self) -> bool:
         # A queued SyncUsers message has no per-user acknowledgement. Replace
         # membership once for the batch, then replay only newer updates.
         self._cleanup_revision += 1
+        revision = self._cleanup_revision
         if not self.synced:
             return False
-        async with self._sync_lock:
-            if not self.synced:
-                return False
-            try:
-                await self._stop_stream()
-                await self._snapshot(cleanup=True)
-                self._streaming_task = asyncio.create_task(self._run_stream())
-                return True
-            except (Exception, asyncio.CancelledError) as exc:
-                self._sync_failed("cleanup snapshot", exc)
-                raise
+        while True:
+            async with self._sync_lock:
+                if not self.synced:
+                    return False
+                if self._sent_revision >= revision:
+                    return True
+                newest = self._cleanup_revision
+                try:
+                    # The node stays synced here, so newer calls can queue up.
+                    await self._stop_stream()
+                    await self._snapshot(cleanup=True)
+                    self._streaming_task = asyncio.create_task(
+                        self._run_stream()
+                    )
+                    return True
+                except (Exception, asyncio.CancelledError) as exc:
+                    if newest == self._cleanup_revision:
+                        self._sync_failed("cleanup snapshot", exc)
+                        raise
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise
+            # A newer call is waiting. It goes first and decides whether the
+            # node is healthy. Then check here whether it sent this data too.
 
     async def _repopulate_users(self, users_data: list[dict]) -> None:
         updates = [

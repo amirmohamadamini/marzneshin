@@ -60,6 +60,16 @@ If recovery fails, keep access closed and retain the backup, local images and cu
 
 If a reported user no longer exists, the panel preserves the raw node total and credits only existing users. This can cause node totals to exceed the sum of user rows. A failed manual restart triggers synchronization recovery. Check the backend configuration before retrying a timed-out request.
 
+### Hosts with a deleted hop
+
+When a host in another host's chain is deleted, the chained host is left out of subscriptions. The API lists only its remaining hops in `chain_ids`. Editing the host in the dashboard, or sending the same `chain_ids` again, keeps it left out.
+
+The dashboard has no chain editor, so repair the chain with `PUT /api/inbounds/hosts/{id}`. This request replaces the whole host, so send all its other fields as `GET` returns them.
+
+- To replace the chain, send the new list in `chain_ids`.
+- To clear the chain and send the host directly, set `chain_ids` to `null`. An empty list does this too, unless `GET` already shows an empty list.
+- To keep only the remaining hops, first send `null` together with `"is_disabled": true`, so the host is not sent without its hops in between. Then send the remaining hops with `"is_disabled": false`.
+
 ## v0.8.2 upgrade
 
 For v0.8.1, take the backups below and retain the old image. Use the v0.8.2 release digest for the panel and keep the existing database URL and mounts. Stop all previous panel writers before starting the new image. Check revision `61b7ca2de5f4` after startup. If your nightly already uses this revision, no additional schema upgrade is required.
@@ -129,6 +139,18 @@ To roll back, stop the panel and run `alembic downgrade 3c9e1f7a2b64` before sta
 ## Admin passwords and rollback
 
 The direct bcrypt implementation accepts existing panel hashes without rewriting them. No password reset or database migration is required. Newly set passwords use the same bcrypt format and cost as v0.8.1. As before, only the first 72 UTF-8 bytes affect bcrypt verification. Check an existing admin login after upgrading. If rolling back, keep the current database and use the most recent password, including any change made after the upgrade. For a source rollback, reinstall the dependencies from the older revision.
+
+### Login limit and password length
+
+After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. The count is kept in memory, so restarting the panel also clears it.
+
+The panel reads the client address from `X-Forwarded-For` only when the reverse proxy connects from `127.0.0.1`. For a proxy on another address, set the `FORWARDED_ALLOW_IPS` environment variable of the panel to the exact address the proxy connects from, such as `172.18.0.2`. Separate several proxies with commas. Address ranges are not supported. Without this setting all visitors share the proxy's address, and one of them can block logins for an admin's username.
+
+Never set `FORWARDED_ALLOW_IPS` to `*`. The panel then trusts the first `X-Forwarded-For` value, which a visitor can fake to avoid the login limit. With an exact address it uses the last value that is not a trusted proxy. The proxy must add the visitor's address to the header or overwrite it.
+
+A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visitors share one login limit. To tell them apart, let the panel listen on `127.0.0.1` and connect the proxy to that port instead.
+
+Passwords set in the dashboard, the API or the CLI need at least 8 characters, including `SUDO_PASSWORD` for `admin import-from-env`. Shorter passwords that already exist keep working until they are changed.
 
 ## Node connections and rollback
 

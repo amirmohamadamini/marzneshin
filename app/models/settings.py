@@ -48,12 +48,5 @@ class SubscriptionSettings(BaseModel):
     rules: list[SubscriptionRule]
 
 
-class TelegramSettings(BaseModel):
-    token: str
-    admin_id: list[int]
-    channel_id: int | None
-
-
 class Settings(BaseModel):
     subscription: SubscriptionSettings
-    telegram: TelegramSettings | None

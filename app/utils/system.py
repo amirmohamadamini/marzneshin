@@ -1,5 +1,6 @@
 import math
 import socket
+from datetime import datetime, timezone
 
 
 def get_public_ip():
@@ -13,6 +14,16 @@ def get_public_ip():
         sock.close()
 
     return "127.0.0.1"
+
+
+def naive_utc(value: datetime) -> datetime:
+    """Convert to the form the database stores: UTC without a time zone."""
+    if value.tzinfo is None:
+        return value
+    try:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError:
+        raise ValueError("The date is out of range")
 
 
 def readable_size(size_bytes):

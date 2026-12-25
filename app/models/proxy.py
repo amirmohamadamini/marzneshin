@@ -162,7 +162,8 @@ class InboundHost(BaseModel):
     service_ids: list[int] = Field(default_factory=list)
     weight: int = 1
     inbound_id: int | None = None
-    chain_ids: list[int] = Field(default_factory=list)
+    # Null clears the chain, including steps whose host was deleted.
+    chain_ids: list[int] | None = Field(default_factory=list)
     xray_template_id: int | None = None
     sing_box_override: dict | None = None
     clash_override: dict | None = None
@@ -207,6 +208,7 @@ class InboundHost(BaseModel):
 
 class InboundHostResponse(InboundHost):
     id: int
+    chain_ids: list[int]
 
 
 class Inbound(BaseModel):

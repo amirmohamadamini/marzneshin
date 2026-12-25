@@ -42,6 +42,9 @@ def test_admin_commands(tmp_path):
         "admin", "list", "--username", "owner", "-l", "1", "-o", "0"
     )
     cli("admin", "create", "-u", "owner", "--sudo", ok=False)
+    env.update(MARZBAN_ADMIN_PASSWORD="Sh0rt.7")
+    cli("admin", "create", "-u", "weak", "--sudo", ok=False)
+    assert "weak" not in cli("admin", "list")
     cli("admin", "update", "-u", "owner", answers="y\n\n\n")
     with sqlite3.connect(path) as db:
         sudo, hashed = db.execute(

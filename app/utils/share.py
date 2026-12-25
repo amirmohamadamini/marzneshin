@@ -1,5 +1,4 @@
 import base64
-import ipaddress
 import json
 import random
 import secrets
@@ -48,7 +47,7 @@ from app.utils.subscription_templates import (
     template_contents,
     template_format_for,
 )
-from app.utils.keygen import gen_uuid, gen_password, generate_curve25519_pbk
+from app.utils.keygen import gen_uuid, gen_password
 from app.utils.system import get_public_ip, readable_size
 
 SERVER_IP = get_public_ip()
@@ -195,21 +194,6 @@ def format_time_left(seconds_left: int) -> str:
     return " ".join(result)
 
 
-def calculate_client_address(interface_address: str, user_id: int) -> str:
-    try:
-        interface = ipaddress.ip_interface(interface_address)
-        address = interface.ip
-        network = interface.network
-    except ValueError:
-        return ""
-    user_address = network[user_id]
-    if user_address == network[0]:
-        user_address = network.broadcast_address - 1
-    if user_address == address:
-        user_address = network.broadcast_address - 2
-    return user_address.compressed + "/" + str(user_address.max_prefixlen)
-
-
 def setup_format_variables(extra_data: dict) -> dict:
     expire_strategy = extra_data.get("expire_strategy")
     expire_datetime = extra_data.get("expire_date")
@@ -279,7 +263,13 @@ def generate_user_configs(
     salt = secrets.token_hex(8)
     configs = []
 
-    hosts = get_hosts_for_user(db, user_id)
+    # Skip a host when a step of its chain was deleted: without that hop the
+    # client would connect directly.
+    hosts = [
+        h
+        for h in get_hosts_for_user(db, user_id)
+        if all(c.chained_host for c in h.chain)
+    ]
     choices = {h.id: host_choices(h) for h in hosts}
     for h in hosts:
         for c in h.chain:
@@ -309,9 +299,7 @@ def generate_user_configs(
             h.protocol in REMOVED_PROTOCOLS for h in [host, *chained_hosts]
         ):
             continue
-        data = create_config(
-            host, key, format_variables, salt, user_id, chained_hosts
-        )
+        data = create_config(host, key, format_variables, salt, chained_hosts)
         attach_host_choices(
             data, [host, *chained_hosts], choices, xray_templates
         )
@@ -344,7 +332,7 @@ def attach_host_choices(data, hosts, choices, xray_templates):
 
 
 def create_config(
-    host, key, format_variables, salt, user_id, next_hosts: list | None = None
+    host, key, format_variables, salt, next_hosts: list | None = None
 ):
     if next_hosts is None:
         next_hosts = []
@@ -422,9 +410,6 @@ def create_config(
         fingerprint=host.fingerprint.value or inbound.get("fp"),
         reality_pbk=inbound.get("pbk"),
         reality_sid=inbound.get("sid"),
-        client_address=calculate_client_address(
-            inbound.get("address"), user_id
-        ),
         flow=host.flow or inbound.get("flow"),
         dns_servers=(host.dns_servers.split(",") if host.dns_servers else []),
         mtu=host.mtu,
@@ -436,7 +421,6 @@ def create_config(
         allow_insecure=host.allowinsecure,
         uuid=auth_uuid,
         password=auth_password,
-        ed25519=generate_curve25519_pbk(key),
         early_data=host.early_data,
         splithttp_settings=(
             V2SplitHttpSettings(
@@ -489,7 +473,6 @@ def create_config(
                 key,
                 format_variables,
                 salt,
-                user_id,
                 next_hosts[1:],
             )
             if next_hosts

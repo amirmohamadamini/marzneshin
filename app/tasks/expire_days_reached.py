@@ -1,43 +1,48 @@
 import asyncio
 from datetime import datetime, timedelta
 
-from app.config import NOTIFY_DAYS_LEFT
+from app.config import NOTIFY_DAYS_LEFT, TASKS_EXPIRE_DAYS_REACHED_INTERVAL
 from app.db import GetDB
 from app.db.models import User
 from app.models.notification import UserNotification
 from app.models.user import UserResponse
 from app.notification.notifiers import notify
 
+# End of the last checked window. The next run continues from here, so a late
+# or early run neither skips a user nor notifies one twice.
+_last_end: datetime | None = None
+
 
 async def expire_days_reached():
     """
-    Identifies users whose expiration days have reached a predefined notification period and sends notifications.
+    Notify about active users who now have `NOTIFY_DAYS_LEFT` days left.
 
-    This function checks each active user with an expiration date set and determines if they are within a
-    specific notification window (`NOTIFY_DAYS_LEFT` days before expiration). If the condition is met,
-    it sends a notification.
-
-    How it works:
-    - The current UTC time is obtained.
-    - For each user in the database who is activated and currently active, check if their expiration date is set.
-    - If the user's expiration date is within the `NOTIFY_DAYS_LEFT` threshold (plus a 30-second margin),
-      log the event and trigger a notification.
+    Each run checks the expiration dates in (last end, now], shifted by
+    `NOTIFY_DAYS_LEFT`. The first run after a start looks back one
+    `TASKS_EXPIRE_DAYS_REACHED_INTERVAL`.
     """
+    global _last_end
 
     now = datetime.utcnow()
-    cleft = timedelta(days=NOTIFY_DAYS_LEFT) + now
-    cright = timedelta(days=NOTIFY_DAYS_LEFT, seconds=30) + now
+    start = _last_end or now - timedelta(
+        seconds=TASKS_EXPIRE_DAYS_REACHED_INTERVAL
+    )
+    if now <= start:  # the clock was set back
+        return
+    shift = timedelta(days=NOTIFY_DAYS_LEFT)
     with GetDB() as db:
-        users = db.query(User).filter(
-            User.is_active == True,
-            User.activated == True,
-            User.expire_date.isnot(None),
-            User.expire_date.between(cleft, cright),
-        )
-        for user in users:
-            asyncio.ensure_future(
-                notify(
-                    action=UserNotification.Action.reached_days_left,
-                    user=UserResponse.model_validate(user),
-                )
+        users = [
+            UserResponse.model_validate(user)
+            for user in db.query(User).filter(
+                User.is_active == True,
+                User.activated == True,
+                User.expire_date > start + shift,
+                User.expire_date <= now + shift,
             )
+        ]
+    # Only a finished check moves the window; a failed one is repeated.
+    _last_end = now
+    for user in users:
+        asyncio.ensure_future(
+            notify(action=UserNotification.Action.reached_days_left, user=user)
+        )

@@ -4,6 +4,7 @@ import typer
 from rich.table import Table
 from rich.console import Console
 from rich.panel import Panel
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from decouple import config, UndefinedValueError
 
@@ -14,6 +15,15 @@ from app.models.admin import AdminCreate, AdminPartialModify
 from . import utils
 
 app = typer.Typer(no_args_is_help=True)
+
+
+def _checked(model, **values):
+    """Build the model, or exit with the reason and without showing values."""
+    try:
+        return model(**values)
+    except ValidationError as exc:
+        reasons = [f'{e["loc"][0]}: {e["msg"]}' for e in exc.errors()]
+    utils.error("; ".join(reasons))
 
 
 @app.command(name="list")
@@ -90,8 +100,11 @@ def create_admin(
         try:
             crud.create_admin(
                 db,
-                AdminCreate(
-                    username=username, password=password, is_sudo=is_sudo
+                _checked(
+                    AdminCreate,
+                    username=username,
+                    password=password,
+                    is_sudo=is_sudo,
                 ),
             )
             utils.success(f'Admin "{username}" created successfully.')
@@ -128,7 +141,8 @@ def update_admin(
             or None
         )
 
-        return AdminPartialModify(
+        return _checked(
+            AdminPartialModify,
             is_sudo=is_sudo,
             password=new_password,
         )
@@ -185,14 +199,17 @@ def import_from_env(
             admin = crud.update_admin(
                 db,
                 current_admin,
-                AdminPartialModify(password=password, is_sudo=True),
+                _checked(AdminPartialModify, password=password, is_sudo=True),
             )
         # If env admin does not exist yet
         else:
             admin = crud.create_admin(
                 db,
-                AdminCreate(
-                    username=username, password=password, is_sudo=True
+                _checked(
+                    AdminCreate,
+                    username=username,
+                    password=password,
+                    is_sudo=True,
                 ),
             )
 

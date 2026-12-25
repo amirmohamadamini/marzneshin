@@ -9,3 +9,11 @@ extend-exclude = '''
 '''
 [tool.pytest.ini_options]
 pythonpath = ["."]
+
+[tool.pylint.main]
+# Generated from marznode.proto.
+ignore-patterns = ['marznode_pb2(_grpc)?\.py', 'marznode_grpc\.py']
+
+[tool.pylint.typecheck]
+# Each node client inherits from both classes, which use each other's members.
+mixin-class-rgx = "MarzNode(Base|DB)"

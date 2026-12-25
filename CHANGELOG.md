@@ -7,6 +7,21 @@
 - Proxy and Telegram URLs are checked more strictly. A node proxy or `TELEGRAM_PROXY_URL` must name a port from 1 to 65535: port 0, ports above 65535 and an empty port after `:` are refused. `TELEGRAM_API_BASE_URL` is refused when it carries user info, even an empty one such as `https://@host`, or a port outside that range. A node already saved with port 0 must be given a valid port the next time it is edited. If either Telegram setting in `.env` is invalid, the panel logs the reason and turns Telegram notifications off. A proxy password that really is `***` must be typed as `%2A%2A%2A`. See [node proxies](docs/migration.md#node-proxies).
 - Revision `162f0baf374f` adds the optional node proxy column. Back up the current database before updating.
 - Choose a subscription template and Xray format per User-Agent rule, optionally only from an app version up. Revision `5d2a8c6e9f13` adds a rule that fixes Xray configs in v2rayNG 2.4.8 and newer. See [rules by app version](docs/migration.md#subscription-rules-by-app-version).
+- Admin login answers 429 for up to five minutes after 10 failed attempts from one client for one username. IPv4 clients count by address, IPv6 clients by /64 network. New admin passwords need at least 8 characters. Existing shorter passwords still work. The admin form no longer drops a new password after refusing it once. See [login limit](docs/migration.md#login-limit-and-password-length).
+- Dates sent with a time zone are now converted to UTC when saving users and reading usage. Usage requests return 422 for invalid dates, an end before the start, ranges over 400 days and an end more than 400 days ahead. Without a start they cover the 30 days before the end.
+- New users accept only hexadecimal keys of 1 to 64 characters. With `AUTH_GENERATION_ALGORITHM=plain` the key must also be a UUID. Existing keys are unchanged. Keys that are not 32 characters long no longer break subscription links.
+- The subscription `/info` response no longer contains `note`, `owner_username` and `sub_last_user_agent`.
+- Deleting a node keeps its traffic history without loading it into memory. User usage lists it as "Deleted node".
+- Deleting a service or changing its inbounds updates each affected node once, as does enabling or disabling all users of an admin. Renaming a service no longer contacts nodes. Overlapping updates no longer mark a healthy node unhealthy.
+- Deleting a host that others chain through no longer fails, and hosts that lost a hop are left out of subscriptions until their chain is changed. Saving such a host with the same chain keeps it left out, and `chain_ids: null` clears the chain. See [hosts with a deleted hop](docs/migration.md#hosts-with-a-deleted-hop). Chains keep the order they were saved in, and a host created as disabled stays disabled.
+- Save the usage coefficient when a node is created and accept 0 on update.
+- Parallel subscription requests on SQLite no longer run out of database connections. The daily usage of a subscription link works on SQLite.
+- Expiry warnings are neither skipped nor repeated when the check runs late or early, and notifications carry the time they were created. Remaining days in Telegram messages are counted in UTC.
+- Regular admins get 403 instead of an error for users without an owner. A user's services no longer show services or users the admin cannot access.
+- Admin tokens in URLs are masked in the web server logs.
+- Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
+- Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
+- Removed the last WireGuard credential code and the PyNaCl dependency.
 
 # v0.8.2
 

@@ -1,19 +1,20 @@
 import asyncio
 import atexit
 
-from _testcapi import INT_MAX
 from grpc import ChannelConnectivity
 from grpc.aio import insecure_channel
 
 from .base import MarzNodeBase
 from .database import MarzNodeDB
-from .marznode_pb2 import (
+from .marznode_pb2 import (  # pylint: disable=no-name-in-module
     UserData,
     User,
     Inbound,
     BackendLogsRequest,
 )
 from .marznode_pb2_grpc import MarzServiceStub
+
+INT_MAX = 2**31 - 1
 
 channel_options = [
     ("grpc.keepalive_time_ms", 8000),

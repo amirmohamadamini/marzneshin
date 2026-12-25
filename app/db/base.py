@@ -2,7 +2,8 @@ import logging
 from time import perf_counter_ns
 from traceback import walk_stack
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, make_url
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 
@@ -56,9 +57,16 @@ def monitor_slow_queries(engine, threshold_ms: int):
 IS_SQLITE = SQLALCHEMY_DATABASE_URL.startswith("sqlite")
 
 if IS_SQLITE:
+    _url = make_url(SQLALCHEMY_DATABASE_URL)
+    # An in-memory database has one connection per thread and no overflow.
+    _pooled = _url.get_dialect().get_pool_class(_url) is QueuePool
+    _pool_args = (
+        {"max_overflow": SQLALCHEMY_CONNECTION_MAX_OVERFLOW} if _pooled else {}
+    )
     engine = create_engine(
-        SQLALCHEMY_DATABASE_URL,
+        _url,
         connect_args={"check_same_thread": False},
+        **_pool_args,
         # echo=True
     )
 else:

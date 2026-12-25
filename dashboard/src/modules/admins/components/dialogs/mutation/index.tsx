@@ -50,15 +50,11 @@ export const AdminsMutationDialog: FC<MutationDialogProps<AdminType>> = ({
         updateMutation: useAdminsUpdateMutation(),
         schema: entity ? AdminEditSchema : AdminCreateSchema,
         defaultValue,
+        // Null keeps the current password.
+        loadFormtter: (admin) => ({ ...admin, password: null }),
     });
 
     const [change, setChange] = useState<boolean>(entity === null);
-    if (entity !== null)
-        form.setValue("password", null,
-            {
-                shouldTouch: true,
-                shouldDirty: true,
-            });
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange} defaultOpen={true}>
