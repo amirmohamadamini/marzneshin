@@ -282,7 +282,7 @@ class User(Base):
         return False
 
     @expired.expression
-    def expired(cls):
+    def expired(cls):  # pylint: disable=no-self-argument
         return and_(
             cls.expire_strategy == "fixed_date", cls.expire_date < func.now()
         )
@@ -294,7 +294,7 @@ class User(Base):
         return False
 
     @data_limit_reached.expression
-    def data_limit_reached(cls):
+    def data_limit_reached(cls):  # pylint: disable=no-self-argument
         return and_(
             cls.data_limit.isnot(None), cls.used_traffic >= cls.data_limit
         )
@@ -315,10 +315,11 @@ class User(Base):
         )
 
     @is_active.expression
-    def is_active(cls):
+    def is_active(cls):  # pylint: disable=no-self-argument
         return and_(
             cls.enabled == True,
-            ~cls.expired,
+            ~cls.expired,  # pylint: disable=invalid-unary-operand-type
+            # pylint: disable-next=invalid-unary-operand-type
             ~cls.data_limit_reached,
             ~cls.removed,
             cls.admin_id.is_(None)
@@ -538,7 +539,12 @@ class InboundHost(Base):
 
     @property
     def chain_ids(self):
-        return [c.chained_host_id for c in self.chain]
+        # Null marks a step whose host was deleted.
+        return [
+            c.chained_host_id
+            for c in self.chain
+            if c.chained_host_id is not None
+        ]
 
     @property
     def protocol(self):

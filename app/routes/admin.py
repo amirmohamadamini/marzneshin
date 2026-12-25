@@ -1,17 +1,21 @@
+from collections import deque
+from ipaddress import IPv6Network, ip_address
+from threading import Lock
+from time import monotonic
 from typing import Optional, Annotated
 
 import sqlalchemy
 from fastapi import APIRouter
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_pagination import Page
 from fastapi_pagination.ext.sqlalchemy import paginate
 
+from app import marznode
 from app.db import Session, crud, quotas
 from app.tasks.admin_quotas import reconcile_users
 from app.db.models import Admin as DBAdmin, Service, User
 from app.dependencies import AdminDep, SudoAdminDep, DBDep
-from app.marznode.operations import update_user
 from app.models.admin import (
     Admin,
     AdminCreate,
@@ -27,6 +31,59 @@ from app.models.user import UserResponse
 from app.utils.auth import create_admin_token
 
 router = APIRouter(tags=["Admin"], prefix="/admins")
+
+
+LOGIN_ATTEMPTS = 10
+LOGIN_WINDOW = 5 * 60
+LOGIN_MAX_TRACKED = 10_000
+
+# Failed logins per (client network, username), least recently failed first. In
+# memory only: the panel runs as one process and a restart clears it.
+_failed_logins: dict[tuple[str | None, str], deque[float]] = {}
+_failed_logins_lock = Lock()
+
+
+def _client_network(host: str | None) -> str | None:
+    """IPv4 counts by address. IPv6 counts by /64, since one visitor usually
+    has a whole block. Anything else counts as it is."""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # The number leaves out a zone such as %eth0.
+    return str(IPv6Network((int(address), 64), strict=False))
+
+
+def _count_login(key):
+    """Count a login as failed until it succeeds, so that parallel requests
+    cannot get past the limit. Raise 429 when the limit is reached."""
+    now = monotonic()
+    with _failed_logins_lock:
+        while _failed_logins:
+            oldest = next(iter(_failed_logins))
+            if (
+                now - _failed_logins[oldest][-1] < LOGIN_WINDOW
+                and len(_failed_logins) <= LOGIN_MAX_TRACKED
+            ):
+                break
+            del _failed_logins[oldest]
+        times = _failed_logins.get(key, deque(maxlen=LOGIN_ATTEMPTS))
+        if (
+            len(times) == LOGIN_ATTEMPTS
+            and (wait := times[0] + LOGIN_WINDOW - now) > 0
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed logins. Try again later.",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
+        times.append(now)
+        _failed_logins.pop(key, None)
+        _failed_logins[key] = times
 
 
 def authenticate_admin(
@@ -110,11 +167,24 @@ def get_current_admin(admin: AdminDep):
 
 @router.post("/token", response_model=Token)
 def admin_token(
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()], db: DBDep
+    request: Request,
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: DBDep,
 ):
+    # Databases may match names regardless of case, so count by the account
+    # found. Unknown names are cut to bound the memory they can take.
+    account = crud.get_admin(db, form_data.username)
+    key = (
+        _client_network(request.client.host if request.client else None),
+        account.username if account else form_data.username[:64],
+    )
+    _count_login(key)
+
     if dbadmin := authenticate_admin(
         db, form_data.username, form_data.password
     ):
+        with _failed_logins_lock:
+            _failed_logins.pop(key, None)
         return Token(
             is_sudo=dbadmin.is_sudo,
             access_token=create_admin_token(
@@ -207,12 +277,16 @@ async def disable_users(username: str, db: DBDep, admin: SudoAdminDep):
             detail="You're not allowed.",
         )
 
+    changed = []
     for user in crud.get_users(db, admin=db_admin, enabled=True):
         if user.activated:
-            update_user(user, remove=True)
+            changed.append(user.id)
         user.enabled = False
         user.activated = False
     db.commit()
+    await marznode.operations.resync_nodes(
+        crud.get_users_node_ids(db, changed)
+    )
 
     return _with_quotas(db, [db_admin])[0]
 
@@ -227,12 +301,16 @@ async def enable_users(username: str, db: DBDep, admin: SudoAdminDep):
             detail="You're not allowed.",
         )
 
+    changed = []
     for user in crud.get_users(db, admin=db_admin, enabled=False):
         user.enabled = True
         if user.is_active:
-            update_user(user)
+            changed.append(user.id)
             user.activated = True
     db.commit()
+    await marznode.operations.resync_nodes(
+        crud.get_users_node_ids(db, changed)
+    )
 
     return _with_quotas(db, [db_admin])[0]
 

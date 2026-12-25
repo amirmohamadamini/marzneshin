@@ -2,21 +2,9 @@ import ssl
 from datetime import datetime, timedelta
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID
-
-
-def get_cert_SANs(cert: bytes):
-    cert = x509.load_pem_x509_certificate(cert, default_backend())
-    san_list = []
-    for extension in cert.extensions:
-        if isinstance(extension.value, x509.SubjectAlternativeName):
-            san = extension.value
-            for name in san:
-                san_list.append(name.value)
-    return san_list
 
 
 def generate_certificate():

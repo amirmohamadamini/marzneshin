@@ -4,12 +4,17 @@ from enum import StrEnum
 from typing import Annotated
 
 from pydantic import (
+    AfterValidator,
     ConfigDict,
     BaseModel,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
+
+from app.utils.keygen import gen_uuid
+from app.utils.system import naive_utc
 
 USERNAME_REGEXP = r"^\w{3,32}$"
 
@@ -95,7 +100,18 @@ class User(BaseModel):
         return self
 
 
+def _check_key(key: str) -> str:
+    gen_uuid(key)  # with the plain algorithm the key itself is the UUID
+    return key
+
+
 class UserCreate(User):
+    # Subscription links accept hexadecimal keys only.
+    key: Annotated[
+        str,
+        StringConstraints(pattern=r"^[0-9a-fA-F]{1,64}$"),
+        AfterValidator(_check_key),
+    ] = Field(default_factory=lambda: secrets.token_hex(16))
     protected_from_cleanup: bool = False
     service_ids: list[int] = Field([])
     model_config = ConfigDict(
@@ -113,8 +129,15 @@ class UserCreate(User):
         }
     )
 
+    @field_validator("expire_date", "activation_deadline")
+    @classmethod
+    def dates_in_utc(cls, value: datetime | None) -> datetime | None:
+        return naive_utc(value) if value else value
+
 
 class UserModify(UserCreate):
+    # Ignored on update, so clients may send an old user's key back.
+    key: str = Field(default_factory=lambda: secrets.token_hex(16))
     protected_from_cleanup: bool | None = None
     service_ids: list[int] | None = Field(None)
     data_limit_reset_strategy: UserDataUsageResetStrategy | None = Field(None)

@@ -1,4 +1,5 @@
 import logging
+import re
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -141,6 +142,31 @@ def validation_exception_handler(
     )
 
 
+class HideTokens(logging.Filter):
+    """Mask JWTs that a client sent in a URL, as the node log socket does."""
+
+    TOKEN = re.compile(r"(token=)[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # The access log formatter needs the arguments, so keep their number.
+        if isinstance(record.args, tuple):
+            record.args = tuple(map(self._mask, record.args))
+        record.msg = self._mask(record.msg)
+        return True
+
+    def _mask(self, value):
+        if isinstance(value, str):
+            return self.TOKEN.sub(r"\1***", value)
+        return value
+
+
+def hide_tokens_in_logs():
+    """Call after creating uvicorn's Config, which sets up logging anew."""
+    # Logger filters do not apply to child loggers, so name each one.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
+        logging.getLogger(name).addFilter(HideTokens())
+
+
 async def main():
     if not DEBUG:
         app.mount(
@@ -170,5 +196,6 @@ async def main():
         reload=DEBUG,
         log_level=logging.DEBUG if DEBUG else logging.INFO,
     )
+    hide_tokens_in_logs()
     server = Server(cfg)
     await server.serve()

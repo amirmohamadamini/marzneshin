@@ -23,8 +23,6 @@ from app.db.models import (
     User,
     Service,
     users_services,
-    Inbound,
-    inbounds_services,
 )
 from app.dependencies import DBDep, SudoAdminDep
 
@@ -242,22 +240,7 @@ def _lock_scope(db, ids, service_id=None):
 
 def _delete_locked(db, ids):
     stale = HTTPException(409, "Selection changed. Preview again.")
-    node_ids = set(
-        db.scalars(
-            select(Inbound.node_id)
-            .join(
-                inbounds_services, inbounds_services.c.inbound_id == Inbound.id
-            )
-            .join(
-                users_services,
-                users_services.c.service_id == inbounds_services.c.service_id,
-            )
-            .where(
-                users_services.c.user_id.in_(ids), Inbound.node_id.is_not(None)
-            )
-            .distinct()
-        )
-    )
+    node_ids = crud.get_users_node_ids(db, ids)
     changed = db.execute(
         update(User)
         .where(
@@ -278,7 +261,7 @@ def _delete_locked(db, ids):
 @router.post("/execute")
 async def execute(request: Selection, db: DBDep, admin: SudoAdminDep):
     node_ids = await run_in_threadpool(_remove, db, request, admin.id)
-    pending = await marznode.operations.sync_removed_users(node_ids)
+    pending = await marznode.operations.resync_nodes(node_ids)
     logger.info(
         "Manual cleanup by admin %s removed user IDs %s", admin.id, request.ids
     )
@@ -314,7 +297,7 @@ async def remove_expired(db, admin, passed_time):
         ).all()
         if current:
             node_ids = _delete_locked(db, current)
-            await marznode.operations.sync_removed_users(node_ids)
+            await marznode.operations.resync_nodes(node_ids)
             logger.info(
                 "Expired user cleanup by %s removed IDs %s",
                 admin.username,

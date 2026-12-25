@@ -140,14 +140,3 @@ class NodeResponse(Node):
     model_config = ConfigDict(from_attributes=True)
     inbound_ids: list[int] | None = None
     backends: list[Backend]
-
-
-class NodeUsageResponse(BaseModel):
-    node_id: int | None = None
-    node_name: str
-    uplink: int
-    downlink: int
-
-
-class NodesUsageResponse(BaseModel):
-    usages: list[NodeUsageResponse]

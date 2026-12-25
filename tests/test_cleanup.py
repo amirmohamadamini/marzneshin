@@ -279,7 +279,7 @@ def test_cleanup_reports_pending_nodes_after_commit(engine, post, monkeypatch):
         assert removed(engine) == {1, 6}
         return 1
 
-    monkeypatch.setattr(marznode.operations, "sync_removed_users", sync)
+    monkeypatch.setattr(marznode.operations, "resync_nodes", sync)
     data = preview(post, DISABLED)
     assert post("execute", execution(DISABLED, data, [1])) == (
         200,

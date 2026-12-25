@@ -39,21 +39,13 @@ def update_user(
             )
 
 
-async def remove_user(user: "DBUser"):
-    node_ids = set(inb.node_id for inb in user.inbounds)
-
-    for node_id in node_ids:
-        if marznode.nodes.get(node_id):
-            asyncio.ensure_future(
-                marznode.nodes[node_id].update_user(user=user, inbounds=[])
-            )
-
-
 CLEANUP_SYNC_TIMEOUT = 5
 
 
-async def sync_removed_users(node_ids: set[int]) -> int:
-    """Return the number of affected nodes awaiting a post-commit snapshot."""
+async def resync_nodes(node_ids: set[int]) -> int:
+    """Send each node its full user list, after the change is committed.
+
+    Return the number of nodes still awaiting that snapshot."""
 
     async def sync(node_id):
         node = marznode.nodes.get(node_id)
@@ -97,4 +89,4 @@ async def add_node(db_node, certificate):
     marznode.nodes[db_node.id] = node
 
 
-__all__ = ["sync_removed_users", "update_user", "add_node", "remove_node"]
+__all__ = ["resync_nodes", "update_user", "add_node", "remove_node"]

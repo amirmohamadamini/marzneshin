@@ -183,7 +183,12 @@ def user_subscription(
     )
 
 
-@router.get("/{username}/{key}/info", response_model=UserResponse)
+@router.get(
+    "/{username}/{key}/info",
+    response_model=UserResponse,
+    # Panel-only details: anyone with the link can read this response.
+    response_model_exclude={"note", "owner_username", "sub_last_user_agent"},
+)
 def user_subscription_info(db_user: SubUserDep):
     return db_user
 

@@ -23,7 +23,10 @@ def _validate_password(password: str) -> str:
     return password
 
 
-Password = Annotated[str, AfterValidator(_validate_password)]
+# Only for passwords being set. Login still accepts older, shorter ones.
+NewPassword = Annotated[
+    str, Field(min_length=8), AfterValidator(_validate_password)
+]
 
 
 def _password_bytes(password: str) -> bytes:
@@ -55,7 +58,7 @@ class Admin(BaseModel):
 
 
 class AdminCreate(Admin):
-    password: Password
+    password: NewPassword
 
     @property
     def hashed_password(self):
@@ -95,7 +98,7 @@ class AdminResponse(Admin):
 
 
 class AdminPartialModify(Admin):
-    password: Password | None = None
+    password: NewPassword | None = None
     username: str | None = None
     is_sudo: bool | None = None
     enabled: bool | None = None

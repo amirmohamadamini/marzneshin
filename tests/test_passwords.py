@@ -88,10 +88,10 @@ def test_partial_admin_updates_preserve_omitted_fields():
     assert admin.password_reset_at is None
 
     updated = crud.update_admin(
-        db, admin, AdminPartialModify(password="changed")
+        db, admin, AdminPartialModify(password="changed-password")
     )
     assert updated.password_reset_at is not None
-    assert bcrypt.checkpw(b"changed", updated.hashed_password.encode())
+    assert bcrypt.checkpw(b"changed-password", updated.hashed_password.encode())
     assert not updated.is_sudo
     assert not updated.enabled
     assert not updated.modify_users_access

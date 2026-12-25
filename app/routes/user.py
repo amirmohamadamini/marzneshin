@@ -10,6 +10,7 @@ from fastapi_pagination.links import Page
 
 from app import marznode
 from app.routes.cleanup import remove_expired
+from app.routes.service import _service_page
 from app.db import crud, User
 from app.db.models import Service
 from app.dependencies import (
@@ -312,9 +313,11 @@ def get_user_services(user: UserDep, db: DBDep, admin: AdminDep):
     )
 
     if not admin.is_sudo and not admin.all_services_access:
-        query.filter(Service.id.in_(admin.service_ids))
+        query = query.filter(Service.id.in_(admin.service_ids))
 
-    return paginate(query)
+    return paginate(
+        query, transformer=lambda rows: _service_page(db, rows, admin)
+    )
 
 
 @router.post("/{username}/reset", response_model=UserResponse)

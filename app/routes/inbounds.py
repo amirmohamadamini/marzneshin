@@ -77,8 +77,7 @@ def delete_host(id: int, db: DBDep):
     if not db_host:
         raise HTTPException(status_code=404, detail=HOST_NOT_FOUND_ERROR_MSG)
 
-    db.delete(db_host)
-    db.commit()
+    crud.remove_host(db, db_host)
     return {}
 
 

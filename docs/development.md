@@ -12,7 +12,7 @@ Use Python 3.15.3 or a later 3.15 patch to match source CI. From the repository 
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m pip install black==26.12.0 pytest pytest-alembic
+python -m pip install black==26.12.0 pylint==4.2.1 pytest pytest-alembic
 [ -f .env ] || cp .env.example .env
 ```
 
@@ -46,6 +46,9 @@ In PowerShell, set `$env:VITE_BASE_API = 'http://localhost:8000/api/'` before ru
 - Statistics results stay fresh for 15 seconds and expire after 60 seconds without observers. Scope results by validated account, role, owner and range. Only the owner list may persist during a filter change. Test manual refresh and switching accounts in one tab.
 - Validate the current admin in the dashboard route before loading children and reuse its role in sudo routes. Show placeholders on initial table loads and keep loaded rows visible when refreshing the same query. Clear them when changing owners or filters. The statistics API at `GET /api/system/stats/overview` enforces sudo-only admin comparisons, owner selection and node rankings. Reuse hourly `NodeUserUsage` records and return rankings in descending traffic order so the dashboard can scale its bars from the first row.
 - When changing overview queries, compare 24-hour and 7-, 30- and 90-day responses for sudo, a selected owner and a regular admin. Check the MariaDB plan with realistic retention and owner sizes on an isolated database. Keep timestamp bounds indexable, apply owner restrictions before the ranking limit and preserve historical usage from removed users. Use the same fixture to compare results with the previous build.
+- The database stores naive UTC. Convert incoming dates with `naive_utc` from `app/utils/system.py`, and take usage ranges from `StartDateDep` and `EndDateDep`, which also check them.
+- After a change that affects many users, commit and call `marznode.operations.resync_nodes` once with the ids of the affected nodes. Use `update_user` only for a single user. When calls for one node overlap, the newest one decides whether the node is healthy.
+- Before deleting hosts, or inbounds and nodes that own them, call `crud.unchain_hosts`. It leaves a null step in other hosts' chains, and subscriptions skip those hosts. `chain_ids` does not show that step, so saving the same ids leaves the chain as it is and only `null` always clears it. SQLite does not enforce foreign keys here, so also remove link rows explicitly.
 - Keep secrets out of the repository, including local environment files, databases, private keys and tokens.
 
 ## Verify changes
@@ -56,6 +59,7 @@ For backend changes in `app/`, `cli/`, `tests/` or `alembic.ini`, run the format
 
 ```sh
 python -m black --check app
+pylint --errors-only app cli
 python -c "import app.marzneshin"
 python -m pytest tests -q
 ```
@@ -63,6 +67,8 @@ python -m pytest tests -q
 The backend CI matrix exercises migrations on SQLite, PostgreSQL, MySQL and MariaDB. The suite also covers notifications, subscription rendering and statistics access and time windows. [Backend test matrix](../.github/workflows/migration.yml) · [API lint](../.github/workflows/api-ci.yml)
 
 CI runs the backend tests in parallel by file with pytest-xdist (`python -m pytest tests -n auto --dist loadfile`), so keep each test file independent of the others. Workflows skip unrelated changes: backend tests ignore dashboard and documentation changes, and the dashboard, lint, JSON and translation checks run only when their files change. The required documentation, privacy and security checks run on every pull request. A new push to a pull request cancels its previous runs.
+
+Pylint must report no errors. Silence a false alarm on its own line with the message name. `pyproject.toml` skips only the generated Marznode files.
 
 For dashboard changes, run the following in `dashboard/`. The lint check requires zero warnings, and the build includes TypeScript checking.
 

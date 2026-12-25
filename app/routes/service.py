@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query
 from fastapi import HTTPException
 from fastapi_pagination.ext.sqlalchemy import paginate
 from fastapi_pagination.links import Page
+from starlette.concurrency import run_in_threadpool
 
 from app import marznode
 from app.db import crud
@@ -144,7 +145,7 @@ async def modify_service(
     - **inbounds** list of inbound ids. if not specified no change will be applied;
     in case of an empty list all inbounds would be removed.
     """
-    old_inbounds = {(i.node_id, i.protocol, i.tag) for i in service.inbounds}
+    old_inbounds = {(i.id, i.node_id) for i in service.inbounds}
     try:
         response = crud.update_service(db, service, modification)
     except sqlalchemy.exc.IntegrityError:
@@ -152,16 +153,22 @@ async def modify_service(
         raise HTTPException(
             status_code=409, detail="problem updating the service"
         )
-    else:
-        for user in response.users:
-            if user.activated:
-                marznode.operations.update_user(
-                    user, old_inbounds=old_inbounds
-                )
-        return response
+    new_inbounds = {(i.id, i.node_id) for i in response.inbounds}
+    # Only nodes that lost or gained an inbound need a new user list.
+    await marznode.operations.resync_nodes(
+        {node_id for _, node_id in old_inbounds ^ new_inbounds}
+    )
+    return response
+
+
+def _remove(db, service):
+    node_ids = {inbound.node_id for inbound in service.inbounds}
+    crud.remove_service(db, service)
+    return node_ids
 
 
 @router.delete("/{id}")
-def remove_service(service: ServiceDep, db: DBDep, admin: SudoAdminDep):
-    crud.remove_service(db, service)
+async def remove_service(service: ServiceDep, db: DBDep, admin: SudoAdminDep):
+    node_ids = await run_in_threadpool(_remove, db, service)
+    await marznode.operations.resync_nodes(node_ids)
     return dict()

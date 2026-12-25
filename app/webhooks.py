@@ -1,5 +1,4 @@
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from app.models.notification import (
     UserCreated,
@@ -16,12 +15,6 @@ from app.models.notification import (
 )
 
 webhooks_router = APIRouter()
-
-
-class Subscription(BaseModel):
-    username: str
-    monthly_fee: float
-    start_date: int
 
 
 @webhooks_router.post("user-created")

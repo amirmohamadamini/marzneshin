@@ -170,15 +170,6 @@ async def remove_node(node_id: int, db: DBDep, admin: SudoAdminDep):
     return {}
 
 
-@router.post("/{node_id}/resync")
-async def reconnect_node(node_id: int, db: DBDep, admin: SudoAdminDep):
-    db_node = crud.get_node_by_id(db, node_id)
-    if not db_node:
-        raise HTTPException(status_code=404, detail="Node not found")
-
-    return {}
-
-
 @router.get("/{node_id}/usage", response_model=TrafficUsageSeries)
 def get_usage(
     node_id: int,

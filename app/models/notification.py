@@ -1,15 +1,17 @@
-from datetime import datetime as dt
+from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.admin import Admin
 from app.models.user import UserResponse
 
 
 class Notification(BaseModel):
-    created_at: float = dt.utcnow().timestamp()
+    created_at: float = Field(
+        default_factory=lambda: datetime.now(timezone.utc).timestamp()
+    )
 
 
 class AdminQuotaWarning(Notification):

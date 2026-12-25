@@ -77,7 +77,7 @@ def prepare_data(notif: Notification) -> dict:
             else "Never"
         ),
         "remaining_days": (
-            (user.expire_date - datetime.now()).days
+            (user.expire_date - datetime.utcnow()).days
             if user.expire_date
             else "Never"
         ),

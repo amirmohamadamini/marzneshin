@@ -12,7 +12,7 @@ from app.dependencies import (
 )
 from app.models.node import NodeStatus
 from app.models.admin import QuotaSummary
-from app.models.settings import SubscriptionSettings, TelegramSettings
+from app.models.settings import SubscriptionSettings
 from app.models.system import (
     UsersStats,
     NodesStats,
@@ -64,21 +64,6 @@ def update_subscription_settings(
     settings.subscription = modifications.model_dump(mode="json")
     db.commit()
     return settings.subscription
-
-
-@router.get("/settings/telegram", response_model=TelegramSettings | None)
-def get_telegram_settings(db: DBDep, admin: SudoAdminDep):
-    return db.query(Settings.telegram).first().telegram
-
-
-@router.put("/settings/telegram", response_model=TelegramSettings | None)
-def update_telegram_settings(
-    db: DBDep, new_telegram: TelegramSettings | None, admin: SudoAdminDep
-):
-    settings = db.query(Settings.telegram).first()
-    settings.telegram = new_telegram
-    db.commit()
-    return settings.telegram
 
 
 @router.get("/stats/admins", response_model=AdminsStats)

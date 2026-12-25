@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,10 +14,19 @@ from fastapi_pagination import add_pagination
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.db.models import Admin, AdminQuota, Service, User
+from app.db.models import (
+    Admin,
+    AdminQuota,
+    Node,
+    NodeUserUsage,
+    Service,
+    User,
+)
 from app.dependencies import get_db
 from app.routes import api_router
 from app.utils import auth
+
+USAGE_HOUR = datetime(2026, 1, 7, 12)
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +70,17 @@ def engine(tmp_path_factory):
                     key="def",
                     admin_id=3,
                     services=[assigned],
+                    used_traffic=12,
+                    note="private note",
+                    sub_last_user_agent="agent/1",
+                ),
+                # No owner: only sudo admins may open this user.
+                User(id=3, username="ownerless", key="fed"),
+                Node(id=21, name="node"),
+                NodeUserUsage(
+                    user_id=2,
+                    node_id=21,
+                    created_at=USAGE_HOUR,
                     used_traffic=12,
                 ),
             ]
@@ -107,7 +129,7 @@ def call(api, monkeypatch):
                 {
                     "type": "http",
                     "method": method,
-                    "path": f"/api/{route}",
+                    "path": route if route[0] == "/" else f"/api/{route}",
                     "query_string": query.encode(),
                     "headers": headers,
                     "scheme": "http",
@@ -128,7 +150,6 @@ def call(api, monkeypatch):
         "admins",
         "nodes",
         "system/settings/subscription",
-        "system/settings/telegram",
         "system/stats/admins",
         "system/stats/nodes",
         "services/10/users",
@@ -154,7 +175,7 @@ def test_disabled_admin_cannot_use_existing_session(call, path):
     [
         ("owner", {"first"}, {10}),
         ("viewer", {"second"}, {10, 11}),
-        ("root", {"first", "second"}, {10, 11}),
+        ("root", {"first", "second", "ownerless"}, {10, 11}),
     ],
 )
 def test_user_ownership_is_independent_of_service_permissions(
@@ -218,7 +239,7 @@ def test_cross_owner_and_modify_disabled_writes_leave_user_unchanged(
         user = db.get(User, 2)
         assert user.enabled and not user.removed
         assert user.key == "def" and user.used_traffic == 12
-        assert not user.note
+        assert user.note == "private note"
 
 
 def test_owner_cannot_transfer_or_unprotect_own_user(call, engine):
@@ -280,3 +301,160 @@ def test_protected_user_creation_is_sudo_only(call, engine):
     assert call("owner", "users", "POST", user)[0] == 403
     with Session(engine) as db:
         assert not db.query(User).filter_by(username="protected").first()
+
+
+def test_user_without_owner_is_forbidden_to_regular_admins(call):
+    assert call("owner", "users/ownerless")[0] == 403
+    assert call("root", "users/ownerless")[0] == 200
+
+
+def test_user_services_hide_other_services_and_owners(call, engine):
+    with Session(engine) as db:
+        first = db.get(User, 1)
+        first.services = [db.get(Service, 10), db.get(Service, 11)]
+        db.commit()
+    try:
+        status, page = call("owner", "users/first/services")
+        assert status == 200
+        assert [(s["id"], s["user_ids"]) for s in page["items"]] == [(10, [1])]
+        _, page = call("root", "users/first/services")
+        seen = {s["id"]: set(s["user_ids"]) for s in page["items"]}
+        assert seen == {10: {1, 2}, 11: {1}}
+    finally:
+        with Session(engine) as db:
+            db.get(User, 1).services = [db.get(Service, 10)]
+            db.commit()
+
+
+def test_subscription_info_hides_panel_details(call):
+    status, info = call(None, "/sub/second/def/info")
+    assert status == 200
+    assert info["username"] == "second" and info["used_traffic"] == 12
+    hidden = {"note", "owner_username", "sub_last_user_agent"}
+    assert not hidden & info.keys()
+    # The panel itself still shows them.
+    assert call("root", "users/second")[1]["note"] == "private note"
+
+
+USAGE_PATHS = [
+    ("users/second/usage", lambda body: body["node_usages"][0]["usages"]),
+    ("nodes/21/usage", lambda body: body["usages"]),
+    ("system/stats/traffic", lambda body: body["usages"]),
+    ("/sub/second/def/usage", lambda body: body["usages"]),
+]
+
+
+@pytest.fixture(params=["UTC", "Asia/Tehran"])
+def server_timezone(request, monkeypatch):
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("path,usages", USAGE_PATHS)
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        ("2026-01-07T11:00:00", "2026-01-07T13:00:00"),
+        ("2026-01-07T11:00:00Z", "2026-01-07T13:00:00Z"),
+        ("2026-01-07T14:30:00%2B03:30", "2026-01-07T16:30:00%2B03:30"),
+    ],
+)
+def test_usage_dates_mean_the_same_in_every_form(
+    call, server_timezone, path, usages, start, end
+):
+    status, body = call("root", f"{path}?start={start}&end={end}")
+    assert status == 200
+    noon = 1767787200
+    assert usages(body) == [[noon - 3600, 0], [noon, 12], [noon + 3600, 0]]
+    assert body["total"] == 12
+
+
+@pytest.mark.parametrize("path,usages", USAGE_PATHS)
+def test_usage_without_dates_covers_thirty_days(
+    call, engine, server_timezone, path, usages
+):
+    hour = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+    with Session(engine) as db:
+        db.add(
+            NodeUserUsage(
+                user_id=2, node_id=21, created_at=hour, used_traffic=3
+            )
+        )
+        db.commit()
+    try:
+        status, body = call("root", path)
+    finally:
+        with Session(engine) as db:
+            db.query(NodeUserUsage).filter_by(created_at=hour).delete()
+            db.commit()
+    assert status == 200
+    points = usages(body)
+    assert points[-1][1] == 3
+    assert len(points) in (31, 30 * 24 + 1)
+
+
+@pytest.mark.parametrize("path", [path for path, _ in USAGE_PATHS])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "start=yesterday",
+        "end=2026-13-01",
+        "start=0001-01-01T00:00:00%2B03:30",
+        "start=2026-01-08&end=2026-01-07",
+        "start=2026-01-08T00:00:00Z&end=2026-01-08T01:00:00%2B03:30",
+        "start=2024-01-01&end=2026-01-01",
+        "start=2000-01-01",
+    ],
+)
+def test_bad_usage_ranges_are_refused(call, path, query):
+    assert call("root", f"{path}?{query}")[0] == 422
+
+
+@pytest.mark.parametrize("path,usages", USAGE_PATHS)
+def test_usage_without_start_covers_thirty_days_before_the_end(
+    call, path, usages
+):
+    status, body = call("root", f"{path}?end=2026-01-07T13:00:00")
+    assert status == 200
+    points = usages(body)
+    # Subscription links count whole days, the others count hours.
+    first = datetime.fromtimestamp(points[0][0], timezone.utc)
+    assert first.date().isoformat() == "2025-12-08"
+    assert len(points) in (31, 30 * 24 + 1)
+    assert body["total"] == 12
+    assert call("root", f"{path}?end=0001-01-02")[0] == 422
+
+
+@pytest.mark.parametrize("path", [path for path, _ in USAGE_PATHS])
+def test_usage_end_far_in_the_future_is_refused(call, path):
+    for query in (
+        "end=9999-12-31T23:59:59",
+        "start=9999-12-01&end=9999-12-31T23:59:59",
+    ):
+        assert call("root", f"{path}?{query}")[0] == 422
+    tomorrow = (datetime.utcnow() + timedelta(days=1)).isoformat()
+    assert call("root", f"{path}?end={tomorrow}")[0] == 200
+
+
+def test_usage_range_limit_is_400_days(call):
+    end = datetime(2026, 1, 7)
+    for days, expected in ((400, 200), (401, 422)):
+        start = (end - timedelta(days=days)).isoformat()
+        query = f"start={start}&end={end.isoformat()}"
+        status, _ = call("root", f"/sub/second/def/usage?{query}")
+        assert status == expected
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "system/settings/telegram"),
+        ("PUT", "system/settings/telegram"),
+        ("POST", "nodes/21/resync"),
+    ],
+)
+def test_removed_endpoints(call, method, path):
+    assert call("root", path, method)[0] in (404, 405)

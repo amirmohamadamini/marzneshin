@@ -10,7 +10,7 @@ from python_socks.async_.asyncio import Proxy
 from .base import MarzNodeBase
 from .database import MarzNodeDB
 from .marznode_grpc import MarzServiceStub
-from .marznode_pb2 import (
+from .marznode_pb2 import (  # pylint: disable=no-name-in-module
     UserData,
     User,
     Inbound,
