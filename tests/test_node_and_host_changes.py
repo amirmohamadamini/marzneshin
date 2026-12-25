@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
 import pytest
 from alembic import command
@@ -313,8 +314,9 @@ def test_host_with_a_deleted_hop_is_never_sent(db, monkeypatch, remove):
         yield db
 
     monkeypatch.setattr(share, "GetDB", same_database)
-    links = share.generate_subscription(db.get(User, 1), "xray")
-    assert "h7.example.com" in links and "h8.example.com" not in links
+    links = share.generate_subscription(db.get(User, 1), "links")
+    addresses = [urlsplit(link).hostname for link in links.splitlines()]
+    assert addresses == ["h7.example.com"]
 
 
 @pytest.mark.parametrize("chain", [[6], [7, 6]])
