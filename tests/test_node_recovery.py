@@ -4,14 +4,17 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 from grpc import ChannelConnectivity, RpcError
+from grpclib.server import Server
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import marznode
 from app.marznode import operations
 from app.marznode.base import MarzNodeBase
 from app.marznode.grpcio import MarzNodeGRPCIO
-from app.marznode.grpclib import MarzNodeGRPCLIB
+from app.marznode.grpclib import MarzNodeGRPCLIB, NodeChannel
+from app.marznode.marznode_grpc import MarzServiceStub
 from app.models.node import NodeStatus
+from tests.test_node_certificate import Service, until
 
 
 def client(transport):
@@ -374,3 +377,38 @@ def test_restart_stops_the_stream_before_the_new_list():
         await node._stop_stream()
 
     asyncio.run(run())
+
+
+def test_a_replaced_connection_gets_the_full_list_again():
+    sleep = asyncio.sleep
+
+    async def run():
+        service = Service()
+        server = Server([service])
+        await server.start("127.0.0.1", 0)
+        port = server._server.sockets[0].getsockname()[1]
+        node = client(MarzNodeGRPCLIB)
+        del node._repopulate_users
+        node._channel = NodeChannel("127.0.0.1", port)
+        node._stub = MarzServiceStub(node._channel)
+        with patch("asyncio.sleep", lambda delay: sleep(min(delay, 0.01))):
+            node._monitor_task = asyncio.create_task(node._monitor_channel())
+            try:
+                await until(lambda: node.synced)
+                stream = node._streaming_task
+                # No call is open, so nothing fails when the connection ends.
+                node._channel._protocol.connection._transport.abort()
+                await until(lambda: len(service.calls) == 2)
+                assert service.calls == ["users", "users"]
+                await until(lambda: node.synced)
+                assert stream.cancelled()
+                # One list per connection, however often the monitor looks.
+                for _ in range(10):
+                    await asyncio.sleep(0.01)
+                assert len(service.calls) == 2
+            finally:
+                await node.stop()
+                server.close()
+        node.set_status.assert_called_with(NodeStatus.healthy)
+
+    asyncio.run(asyncio.wait_for(run(), 20))
