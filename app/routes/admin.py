@@ -325,5 +325,8 @@ def remove_admin(username: str, db: DBDep, admin: SudoAdminDep):
             detail="You're not allowed to delete sudoers accounts. Use marzneshin-cli instead.",
         )
 
-    crud.remove_admin(db, dbadmin)
+    try:
+        crud.remove_admin(db, dbadmin)
+    except crud.AdminHasUsers as error:
+        raise HTTPException(status_code=409, detail=str(error))
     return {}

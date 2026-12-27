@@ -36,6 +36,11 @@ from app.utils.proxy import proxy_update
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["Node"])
 
+USERS_REMAIN = (
+    "The node could not be told to disconnect its users. "
+    "Stop Marznode on that server to end their access."
+)
+
 
 @router.get("", response_model=Page[NodeResponse])
 def get_nodes(
@@ -148,7 +153,13 @@ async def modify_node(
 
     db_node = crud.update_node(db, db_node, modified_node)
 
-    await marznode.operations.remove_node(db_node.id)
+    disabled = db_node.status == NodeStatus.disabled
+    cleared = await marznode.operations.remove_node(
+        db_node.id, clear_users=disabled
+    )
+    if not cleared:
+        db_node.message = USERS_REMAIN
+        db.commit()
     if db_node.status != NodeStatus.disabled:
         certificate = get_tls_certificate(db)
         await marznode.operations.add_node(db_node, certificate)
@@ -163,11 +174,12 @@ async def remove_node(node_id: int, db: DBDep, admin: SudoAdminDep):
     if not db_node:
         raise HTTPException(status_code=404, detail="Node not found")
 
+    name = db_node.name
     crud.remove_node(db, db_node)
-    await marznode.operations.remove_node(db_node.id)
+    cleared = await marznode.operations.remove_node(node_id, clear_users=True)
 
-    logger.info(f"Node `%s` deleted", db_node.name)
-    return {}
+    logger.info("Node `%s` deleted", name)
+    return {"message": None if cleared else USERS_REMAIN}
 
 
 @router.get("/{node_id}/usage", response_model=TrafficUsageSeries)

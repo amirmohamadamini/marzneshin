@@ -32,6 +32,7 @@ from app.config.env import (
 from app.dashboard import DashboardFiles
 from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
+from app.models.admin import InvalidAdmin
 from app.models.user import InvalidExpiry
 from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
@@ -137,6 +138,14 @@ async def invalid_expiry(request: Request, exc: InvalidExpiry):
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={"detail": {"expire_strategy": str(exc)}},
+    )
+
+
+@app.exception_handler(InvalidAdmin)
+async def invalid_admin(request: Request, exc: InvalidAdmin):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": str(exc)},
     )
 
 

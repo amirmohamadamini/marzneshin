@@ -95,6 +95,42 @@ def test_stream_failure_resyncs_once(transport, caplog):
     assert "private data" not in caplog.text
 
 
+@pytest.mark.parametrize("transport", [MarzNodeGRPCIO, MarzNodeGRPCLIB])
+@pytest.mark.parametrize("failure", [None, "error", "timeout"])
+def test_clear_users_when_a_node_is_given_up(transport, failure, monkeypatch):
+    monkeypatch.setattr("app.marznode.base.CLEAR_TIMEOUT", 0.05)
+
+    async def run():
+        node = client(transport)
+        close = AsyncMock() if transport is MarzNodeGRPCIO else Mock()
+        node._channel = SimpleNamespace(close=close)
+        sent = []
+
+        async def repopulate(users):
+            # The channel must be open, and nothing may refill the node.
+            close.assert_not_called()
+            assert node._monitor_task.done() and node._streaming_task is None
+            if failure == "error":
+                raise OSError
+            if failure == "timeout":
+                await asyncio.Event().wait()
+            sent.append(users)
+
+        node._repopulate_users = repopulate
+        node._monitor_task = asyncio.create_task(asyncio.Event().wait())
+        node._streaming_task = asyncio.create_task(asyncio.Event().wait())
+        cleared = await asyncio.wait_for(node.stop(clear_users=True), 2)
+        assert cleared is (failure is None)
+        assert sent == ([] if failure else [[]])
+        close.assert_called_once()
+
+        node._repopulate_users = AsyncMock()
+        assert await node.stop()
+        node._repopulate_users.assert_not_awaited()
+
+    asyncio.run(run())
+
+
 def test_database_outage_does_not_stop_recovery(caplog):
     node = client(MarzNodeGRPCIO)
     node.set_status.side_effect = SQLAlchemyError("private query")

@@ -124,21 +124,27 @@ def test_bulk_disable_and_enable_ignore_quota_suspension(db):
 
 
 def test_protection_is_writable_only_by_sudo(db, monkeypatch):
-    sudo = SimpleNamespace(username="sudo", is_sudo=True)
+    root = Admin(username="sudo", is_sudo=True)
+    reseller = Admin(username="owner")
+    db.add_all([root, reseller])
+    db.commit()
+    sudo = SimpleNamespace(id=root.id, username="sudo", is_sudo=True)
     owner = SimpleNamespace(
-        username="owner", is_sudo=False, all_services_access=True
+        id=reseller.id, username="owner", is_sudo=False, all_services_access=True
     )
     monkeypatch.setattr(users, "notify", AsyncMock())
     request = UserCreate(
         username="sample", expire_strategy="never", protected_from_cleanup=True
     )
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(users.add_user(request, db, owner))
+        asyncio.run(users.add_user(request, db, owner, None))
     assert exc.value.status_code == 403
-    response = asyncio.run(users.add_user(request, db, sudo))
+    response = asyncio.run(users.add_user(request, db, sudo, None))
     assert response.protected_from_cleanup
     assert response.disabled_since is response.limited_since is None
     row = db.get(User, response.id)
+    row.admin = reseller
+    db.commit()
     omitted = UserModify(username="sample", note="retain")
     asyncio.run(users.modify_user(row, omitted, db, owner, None))
     assert row.protected_from_cleanup

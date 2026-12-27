@@ -18,6 +18,8 @@ from .marznode_pb2 import (  # pylint: disable=no-name-in-module
 
 logger = logging.getLogger(__name__)
 
+CLEAR_TIMEOUT = 5
+
 
 class MarzNodeBase(ABC):
     def __init__(self, node_id: int, usage_coefficient: int, queue_limit: int):
@@ -41,6 +43,24 @@ class MarzNodeBase(ABC):
         async with self._sync_lock:
             self.synced = False
             await self._stop_stream()
+
+    async def _clear_users(self) -> bool:
+        """Leave no users on a node that the panel will no longer manage.
+
+        A node keeps its list when the connection closes, so ask it to drop
+        all users. Call this with the monitor stopped, or it would send the
+        full list again."""
+        await self._disconnect()
+        try:
+            await asyncio.wait_for(
+                self._repopulate_users([]), timeout=CLEAR_TIMEOUT
+            )
+        except Exception as exc:
+            logger.warning(
+                "Node %i kept its users (%s)", self.id, type(exc).__name__
+            )
+            return False
+        return True
 
     async def _ensure_stream(self):
         async with self._sync_lock:
@@ -89,8 +109,10 @@ class MarzNodeBase(ABC):
                 type(exc).__name__,
             )
 
-    async def stop(self):
-        """stops all operations"""
+    async def stop(self, clear_users: bool = False) -> bool:
+        """Stop all operations. Return False if the users stay on the node
+        although `clear_users` is set."""
+        return True
 
     def update_user(self, user, inbounds: list[str] | set[str] | None = None):
         # Capture the revision before scheduling, even if the queue is full.

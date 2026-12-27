@@ -45,6 +45,10 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class InvalidAdmin(ValueError):
+    """An edit would leave an admin with settings that contradict."""
+
+
 class Admin(BaseModel):
     id: int | None = None
     username: str

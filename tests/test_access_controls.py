@@ -22,9 +22,13 @@ from app.db.models import (
     Service,
     User,
 )
+from app import dependencies
+from app.db import crud
 from app.dependencies import get_db
+from app.models.admin import AdminPartialModify
 from app.models.user import InvalidExpiry
-from app.marzneshin import invalid_expiry
+from app.marzneshin import invalid_admin, invalid_expiry
+from app.models.admin import InvalidAdmin
 from app.routes import api_router
 from app.utils import auth
 
@@ -104,6 +108,7 @@ def api(engine):
 
     app.dependency_overrides[get_db] = session
     app.add_exception_handler(InvalidExpiry, invalid_expiry)
+    app.add_exception_handler(InvalidAdmin, invalid_admin)
     return app
 
 
@@ -304,6 +309,91 @@ def test_protected_user_creation_is_sudo_only(call, engine):
     assert call("owner", "users", "POST", user)[0] == 403
     with Session(engine) as db:
         assert not db.query(User).filter_by(username="protected").first()
+
+
+def test_creating_users_needs_modify_access(call, engine):
+    user = dict(username="created", expire_strategy="never")
+    assert call("viewer", "users", "POST", user)[0] == 403
+    with Session(engine) as db:
+        assert not db.query(User).filter_by(username="created").first()
+
+
+def test_admin_with_users_is_not_deleted(call, engine):
+    with Session(engine) as db:
+        db.add(Admin(id=30, username="leaving"))
+        db.flush()
+        db.add(User(id=30, username="kept", key="aa", admin_id=30))
+        db.commit()
+    status, body = call("root", "admins/leaving", "DELETE")
+    assert status == 409 and "1 users" in body["detail"]
+    with Session(engine) as db:
+        assert db.get(User, 30).admin_id == 30
+        crud.remove_user(db, db.get(User, 30))
+    assert call("root", "admins/leaving", "DELETE")[0] == 200
+    with Session(engine) as db:
+        assert not db.get(Admin, 30)
+        db.delete(db.get(User, 30))
+        db.commit()
+
+
+def test_sudo_admin_cannot_be_disabled(call, engine):
+    new = dict(username="pair", password="long-enough-1", is_sudo=True)
+    assert call("root", "admins", "POST", {**new, "enabled": False})[0] == 422
+    with Session(engine) as db:
+        assert not db.query(Admin).filter_by(username="pair").first()
+        db.add(Admin(id=31, username="pair", enabled=False))
+        # Stored by an older panel.
+        db.add(Admin(id=32, username="old", is_sudo=True, enabled=False))
+        db.commit()
+    try:
+        path = "admins/pair"
+        assert call("root", path, "PUT", {"is_sudo": True})[0] == 422
+        both = {"is_sudo": True, "enabled": True}
+        assert call("root", path, "PUT", both)[0] == 200
+        with Session(engine) as db:
+            with pytest.raises(InvalidAdmin):
+                crud.update_admin(
+                    db, db.get(Admin, 31), AdminPartialModify(enabled=False)
+                )
+            db.rollback()
+            old = db.get(Admin, 32)
+            crud.update_admin(
+                db, old, AdminPartialModify(password="long-enough-2")
+            )
+            crud.update_admin(db, old, AdminPartialModify(enabled=True))
+            assert old.enabled
+    finally:
+        with Session(engine) as db:
+            for id in (31, 32):
+                db.delete(db.get(Admin, id))
+            db.commit()
+
+
+def test_request_of_a_deleted_admin_is_unauthorized(call, engine, monkeypatch):
+    find = crud.get_admin
+    gone = []
+
+    def get_admin(db, username):
+        # The token was accepted; the account is deleted right after.
+        return None if gone else find(db, username)
+
+    monkeypatch.setattr(crud, "get_admin", get_admin)
+    real = dependencies.get_db_admin
+
+    def deleted(db, admin):
+        gone.append(True)
+        try:
+            return real(db, admin)
+        finally:
+            gone.clear()
+
+    monkeypatch.setattr("app.routes.user.get_db_admin", deleted)
+    user = dict(username="late", expire_strategy="never")
+    assert call("owner", "users")[0] == 401
+    assert call("root", "users", "POST", user)[0] == 401
+    assert call("root", "users/reset", "POST")[0] == 401
+    with Session(engine) as db:
+        assert not db.query(User).filter_by(username="late").first()
 
 
 def test_user_without_owner_is_forbidden_to_regular_admins(call):

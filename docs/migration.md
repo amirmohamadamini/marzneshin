@@ -228,6 +228,16 @@ New and changed users accept a `usage_duration` from 1 to 3,153,600,000 seconds 
 
 Stored users are not changed. A stored value outside these limits keeps working and must be corrected the next time that field is sent. A user with a fixed expiry but no date counts as expired. A user that starts on first use without a duration expires on first use.
 
+### Access rules for admins and nodes
+
+Check integrations and resellers for these changes:
+
+- Admins without **Modify users access** can only view their users. Creating users now gets 403 too.
+- `DELETE /api/admins/{username}` and `marzneshin cli admin delete` refuse an admin who still owns users. Transfer each user with `PUT /api/users/{username}/set-owner?admin_username=...` or remove them. Removed users do not count.
+- Taking a service away from an admin does not change existing users at once. A user loses the service the next time that admin edits the user.
+- `is_sudo` together with `"enabled": false` gets 422 on creation, edit and promotion. The switch never blocked sudo accounts. A sudo account stored as disabled can still log in. To end its access, remove its sudo role in the CLI and then disable it, or delete it.
+- Disabling or deleting a node sends it an empty user list first. If that fails, the node's message or the reply to `DELETE /api/nodes/{id}` says so, and its users can stay connected until Marznode is stopped on that server. Restarting the panel or editing a node keeps its users connected.
+
 ## Node connections and rollback
 
 The TLS option requires no node upgrade. Leave `NODE_TLS_CA_FILE` unset to retain the previous behavior. The panel then does not verify the identity of a `grpclib` server. This setting does not affect plaintext `grpcio`.

@@ -61,10 +61,19 @@ async def resync_nodes(node_ids: set[int]) -> int:
     return sum(result is not True for result in results)
 
 
-async def remove_node(node_id: int):
-    if node_id in marznode.nodes:
-        await marznode.nodes[node_id].stop()
+async def remove_node(node_id: int, clear_users: bool = False) -> bool:
+    """Disconnect from a node.
+
+    Set `clear_users` when the panel stops managing the node for good, and
+    not for a reconnect or shutdown. Return False if its users remain."""
+    node = marznode.nodes.get(node_id)
+    if node is None:
+        return True
+    cleared = await node.stop(clear_users=clear_users)
+    # Another request can have reconnected the node while this one waited.
+    if marznode.nodes.get(node_id) is node:
         del marznode.nodes[node_id]
+    return cleared
 
 
 async def add_node(db_node, certificate):

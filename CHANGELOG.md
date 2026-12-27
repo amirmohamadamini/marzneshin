@@ -26,6 +26,13 @@
 - Optional: `sudo marzneshin node-tls` turns on mutual TLS between the panel and the node on the same host. The default connection stays as it was. See [mutual TLS for the local node](docs/migration.md#mutual-tls-for-the-local-node).
 - Background jobs process every user separately. A user that cannot be processed is logged by id and no longer stops expiry, quota, reset, notification or traffic jobs for others. A notification that fails no longer affects traffic accounting.
 - New and changed users accept a `usage_duration` from 1 second to 100 years and a `data_limit` up to 2^50 bytes (1 PiB). `0` still means unlimited. An edit that would leave a user without a valid expiry gets 422 and changes nothing. Stored users outside these limits still load and can be corrected. See [user limits](docs/migration.md#user-limits).
+- Edits to a user reach every node the user was or is assigned to, also while the user or its owner is suspended. Requests for a user that was removed in the meantime get 404 and leave it removed.
+- Disabling or deleting a node tells it to drop all its users first. If the node does not answer within five seconds, the panel shows a warning, and Marznode must be stopped on that server.
+- An admin who still has users can no longer be deleted (409 in the API, an error in the CLI). Transfer or remove the users first.
+- Turning off **Modify users access** for an admin now also blocks creating users.
+- When an admin edits a user, services that were withdrawn from that admin are removed from the user. Edits by sudo admins keep them.
+- A sudo admin can no longer be saved as disabled, because the switch never applied to sudo accounts. Accounts already stored that way keep working and can be edited.
+- Requests of an admin whose account was just deleted get 401. See [admins, users and nodes](docs/migration.md#access-rules-for-admins-and-nodes) for all changes to access rules.
 - Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
 - Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
 - Removed the last WireGuard credential code and the PyNaCl dependency.

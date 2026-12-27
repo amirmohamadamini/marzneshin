@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { fetch, queryClient } from "@marzneshin/common/utils";
 import { toast } from "sonner";
 import i18n from "@marzneshin/features/i18n";
+import { errorDetail } from "@marzneshin/modules/nodes/api/error-detail";
 
 export async function fetchDeleteAdmin(admin: AdminType): Promise<AdminType> {
     return fetch(`/admins/${admin.username}`, { method: 'delete' }).then((admin) => {
@@ -17,7 +18,7 @@ const handleError = (error: Error, value: AdminType) => {
     toast.error(
         i18n.t('events.delete.error', { name: value.username }),
         {
-            description: error.message
+            description: errorDetail(error)
         })
 }
 

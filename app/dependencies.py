@@ -50,6 +50,14 @@ def get_current_admin(admin: Annotated[Admin, Depends(get_admin)]):
     return admin
 
 
+def get_db_admin(db: Session, admin: Admin):
+    """The row of the signed-in admin, which can be gone by now."""
+    dbadmin = crud.get_admin(db, admin.username)
+    if not dbadmin or dbadmin.id != admin.id:
+        return get_current_admin(None)
+    return dbadmin
+
+
 def sudo_admin(admin: Annotated[Admin, Depends(get_current_admin)]):
     if not admin.is_sudo:
         raise HTTPException(

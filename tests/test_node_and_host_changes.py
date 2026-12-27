@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ from app import marznode
 from app.db import crud
 from app.db.models import (
     Admin,
+    AdminQuota,
     HostChain,
     Inbound,
     InboundHost,
@@ -35,10 +37,12 @@ from app.models.node import NodeCreate, NodeModify
 from app.models.proxy import InboundHost as HostInput
 from app.models.proxy import InboundHostResponse
 from app.models.service import ServiceModify
+from app.models.user import UserModify
 from app.routes import admin as admin_routes
 from app.routes import inbounds as host_routes
 from app.routes import node as node_routes
 from app.routes import service as service_routes
+from app.routes import user as user_routes
 from app.routes.subscription_templates import host_generated
 from app.utils import share
 
@@ -217,7 +221,134 @@ def test_bulk_disable_and_enable_resync_once(db, resync):
     assert all(u.enabled and u.activated for u in db.query(User))
 
 
+# --------------------------------------------------------------- users
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The inbounds each per-user update was sent for, and as what."""
+    calls = []
+
+    def update(user, old_inbounds=None, remove=False):
+        nodes = {i.node_id for i in user.inbounds}
+        nodes |= {i[0] for i in old_inbounds or ()}
+        calls.append((user.id, nodes, remove))
+
+    monkeypatch.setattr(marznode.operations, "update_user", update)
+    monkeypatch.setattr(user_routes, "notify", AsyncMock())
+    return calls
+
+
+def edit(db, user_id, admin=ROOT, **changes):
+    user = db.get(User, user_id)
+    change = UserModify(username=user.username, **changes)
+    return asyncio.run(user_routes.modify_user(user, change, db, admin, None))
+
+
+def test_edit_during_a_suspension_reaches_old_and_new_nodes(db, sent):
+    db.add(AdminQuota(admin_id=2, traffic_limit=10, used_traffic=10))
+    db.commit()
+    # The review that disconnects the owner's users has not run yet.
+    assert db.get(User, 1).activated and not db.get(User, 1).is_active
+    edit(db, 1, service_ids=[2])
+    assert sent == [(1, {11, 12, 13}, True)]
+    assert not db.get(User, 1).activated
+
+
+def test_edit_without_changes_for_nodes_sends_nothing(db, sent):
+    edit(db, 1, note="text")
+    edit(db, 3, note="text")
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "enable_user",
+        "disable_user",
+        "reset_user_data_usage",
+        "revoke_user_subscription",
+        "remove_user",
+        "modify_user",
+        "set_owner",
+    ],
+)
+def test_user_removed_in_the_meantime_stays_removed(
+    db, sent, monkeypatch, action
+):
+    user = db.get(User, 3 if action == "enable_user" else 1)
+    monkeypatch.setattr(crud, "get_user", lambda db, username: user)
+    assert not user.removed
+    with Session(db.get_bind()) as other:
+        crud.remove_user(other, other.get(User, user.id))
+    args = {
+        "modify_user": (user, UserModify(username="one"), db, ROOT, None),
+        "set_owner": ("one", "root", db, ROOT),
+    }.get(action, (user, db, ROOT, None))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(getattr(user_routes, action)(*args))
+    assert error.value.status_code == 404
+    assert not sent
+    db.expire_all()
+    assert user.removed and not user.activated
+
+
+def test_edit_drops_services_withdrawn_from_the_admin(db, sent):
+    db.get(User, 1).services = db.query(Service).all()
+    db.commit()
+    limited = SimpleNamespace(
+        id=2,
+        username="owner",
+        is_sudo=False,
+        all_services_access=False,
+        service_ids=[1],
+    )
+    edit(db, 1, note="by sudo")
+    assert {s.id for s in db.get(User, 1).services} == {1, 2}
+    edit(db, 1, limited, note="by owner")
+    assert {s.id for s in db.get(User, 1).services} == {1}
+    assert sent == [(1, {11, 12, 13}, False)]
+
+
 # ---------------------------------------------------------------- nodes
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    node = SimpleNamespace(stop=AsyncMock(return_value=True))
+    monkeypatch.setattr(marznode, "nodes", {11: node})
+    monkeypatch.setattr(marznode.operations, "add_node", AsyncMock())
+    monkeypatch.setattr(node_routes, "get_tls_certificate", lambda db: None)
+    return node
+
+
+def change_node(db, **changes):
+    return asyncio.run(
+        node_routes.modify_node(11, NodeModify(**changes), db, ROOT)
+    )
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_disabled_node_is_told_to_drop_its_users(db, connected, cleared):
+    connected.stop.return_value = cleared
+    node = change_node(db, status="disabled")
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    assert 11 not in marznode.nodes
+    assert node.message == (None if cleared else node_routes.USERS_REMAIN)
+    assert change_node(db, status="healthy").message is None
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_deleted_node_is_told_to_drop_its_users(db, connected, cleared):
+    connected.stop.return_value = cleared
+    result = asyncio.run(node_routes.remove_node(11, db, ROOT))
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    assert bool(result["message"]) is not cleared
+
+
+def test_reconnecting_a_node_keeps_its_users(db, connected):
+    change_node(db, name="renamed")
+    connected.stop.assert_awaited_once_with(clear_users=False)
 
 
 def test_deleting_a_node_keeps_usage_without_loading_it(db):

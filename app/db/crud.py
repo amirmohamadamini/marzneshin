@@ -34,7 +34,7 @@ from app.db.models import (
     HostChain,
     hosts_services,
 )
-from app.models.admin import AdminCreate, AdminPartialModify
+from app.models.admin import AdminCreate, AdminPartialModify, InvalidAdmin
 from app.models.node import (
     NodeCreate,
     NodeModify,
@@ -798,6 +798,33 @@ def create_user(
     return dbuser
 
 
+def lock_user(db: Session, dbuser: User) -> bool:
+    """Read the user again under a lock that lasts until the next commit.
+
+    Return False if it was removed in the meantime. Call it before changing
+    anything, and do not await between this call and the commit: background
+    jobs on the event loop would wait for the lock."""
+    user_id = dbuser.id
+    # A new transaction. The old one can keep showing old rows (InnoDB).
+    db.rollback()
+    owner = db.scalar(select(User.admin_id).where(User.id == user_id))
+    db.rollback()
+    # Lock owners before users, as quota changes do.
+    quotas.before_change(db, owner)
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(User.__table__).where(User.id == user_id).values(id=User.id)
+        )
+    removed = db.scalar(
+        select(User.removed).where(User.id == user_id).with_for_update()
+    )
+    if removed is not False:
+        db.rollback()
+        return False
+    db.refresh(dbuser)
+    return True
+
+
 def remove_user(db: Session, dbuser: User):
     dbuser.username = None
     dbuser.removed = True
@@ -865,6 +892,11 @@ def update_user(
         dbuser.services = (
             db.query(Service).filter(Service.id.in_(service_ids)).all()
         )
+    elif allowed_services is not None:
+        # Services withdrawn from the admin go with the admin's next edit.
+        kept = [s for s in dbuser.services if s.id in allowed_services]
+        if len(kept) != len(dbuser.services):
+            dbuser.services = kept
     dbuser.edit_at = datetime.utcnow()
 
     quotas.after_change(db, guard)
@@ -952,7 +984,17 @@ def get_admin(db: Session, username: str) -> Admin | None:
     return db.query(Admin).filter(Admin.username == username).first()
 
 
+def _check_admin(is_sudo, enabled):
+    # Sudo accounts are never locked out, so the switch would only mislead.
+    if is_sudo and not enabled:
+        raise InvalidAdmin(
+            "A sudo admin cannot be disabled. Enable the account or remove "
+            "its sudo access."
+        )
+
+
 def create_admin(db: Session, admin: AdminCreate):
+    _check_admin(admin.is_sudo, admin.enabled)
     dbadmin = Admin(
         username=admin.username,
         hashed_password=admin.hashed_password,
@@ -974,6 +1016,13 @@ def create_admin(db: Session, admin: AdminCreate):
 def update_admin(
     db: Session, dbadmin: Admin, modifications: AdminPartialModify
 ):
+    # Accounts already stored that way can still change everything else.
+    if not dbadmin.is_sudo or dbadmin.enabled:
+        is_sudo, enabled = modifications.is_sudo, modifications.enabled
+        _check_admin(
+            dbadmin.is_sudo if is_sudo is None else is_sudo,
+            dbadmin.enabled if enabled is None else enabled,
+        )
     for attribute in [
         "is_sudo",
         "hashed_password",
@@ -998,7 +1047,26 @@ def update_admin(
     return dbadmin
 
 
+class AdminHasUsers(ValueError):
+    """The users would lose their owner, and with it their quota."""
+
+
 def remove_admin(db: Session, dbadmin: Admin):
+    admin_id = dbadmin.id
+    # A new transaction, so that a user added just now is seen.
+    db.rollback()
+    quotas.before_change(db, admin_id)
+    users = db.scalar(
+        select(func.count(User.id)).where(
+            User.admin_id == admin_id, User.removed.is_(False)
+        )
+    )
+    if users:
+        db.rollback()
+        raise AdminHasUsers(
+            f"This admin still has {users} users. Transfer them to another "
+            "admin or remove them first."
+        )
     db.delete(dbadmin)
     db.commit()
     return dbadmin
@@ -1181,9 +1249,9 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
     if modify.status is NodeStatus.disabled:
         dbnode.status = modify.status
         dbnode.xray_version = None
-        dbnode.message = None
     else:
         dbnode.status = NodeStatus.unhealthy
+    dbnode.message = None
 
     if modify.usage_coefficient is not None:
         dbnode.usage_coefficient = modify.usage_coefficient
