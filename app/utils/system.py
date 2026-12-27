@@ -1,6 +1,7 @@
 import math
 import socket
 from datetime import datetime, timezone
+from ipaddress import ip_address
 
 
 def get_public_ip():
@@ -14,6 +15,13 @@ def get_public_ip():
         sock.close()
 
     return "127.0.0.1"
+
+
+def is_loopback(host: str) -> bool:
+    try:
+        return ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"
 
 
 def naive_utc(value: datetime) -> datetime:

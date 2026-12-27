@@ -61,3 +61,45 @@ def test_admin_commands(tmp_path):
     assert "COMPREPLY" in cli("completion", "show", "--shell", "bash")
     cli("completion", "install", "--shell", "bash")
     assert (tmp_path / ".bashrc").is_file()
+
+
+def test_node_commands(tmp_path):
+    path = tmp_path / "panel.sqlite3"
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        SQLALCHEMY_DATABASE_URL=f"sqlite:///{path}",
+    )
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        env=env,
+        check=True,
+    )
+
+    def cli(*args):
+        return subprocess.run(
+            [sys.executable, "marzneshin-cli.py", "node", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    shown = cli("certificate").stdout
+    assert shown.startswith("-----BEGIN CERTIFICATE-----")
+    assert "PRIVATE" not in shown
+    with sqlite3.connect(path) as db:
+        # A plain connection to another port on loopback can be a tunnel.
+        db.execute(
+            "INSERT INTO nodes(name, address, port, status, "
+            "connection_backend) VALUES "
+            "('tunnel', '127.0.0.1', 6000, 'healthy', 'grpcio')"
+        )
+    assert cli("use-tls").returncode == 0
+    with sqlite3.connect(path) as db:
+        backends = dict(
+            db.execute("SELECT port, connection_backend FROM nodes")
+        )
+        assert backends == {53042: "grpclib", 6000: "grpcio"}
+        db.execute("DELETE FROM nodes WHERE port = 53042")
+    assert cli("use-tls").returncode != 0

@@ -6,11 +6,13 @@ import typer
 from typer._completion_shared import Shells
 
 import cli.admin
+import cli.node
 import cli.subscription
 import cli.user
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(cli.admin.app, name="admin")
+app.add_typer(cli.node.app, name="node")
 app.add_typer(cli.subscription.app, name="subscription")
 app.add_typer(cli.user.app, name="user")
 

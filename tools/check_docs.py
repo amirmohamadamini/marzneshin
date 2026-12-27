@@ -12,6 +12,7 @@ SHARED = {
         ".dockerignore",
         "Dockerfile*",
         "docker-compose*.y*ml",
+        "deploy/*",
         "script.sh",
         "migrate.sh",
         "install.sh",

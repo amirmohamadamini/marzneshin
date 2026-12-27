@@ -55,6 +55,7 @@ class FreshInstall(unittest.TestCase):
         check_running_as_root() { :; }
         resolve_repo() { :; }
         detect_os() { :; }
+        confirm_repo() { :; }
         install_package() { :; }
         ensure_docker_running() { :; }
         install_compose() { :; }

@@ -10,9 +10,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi_pagination import add_pagination
+from sqlalchemy import make_url
 from uvicorn import Config, Server
 
 from app.config.env import (
+    SQLALCHEMY_DATABASE_URL,
     DEBUG,
     DOCS,
     HOME_PAGE_TEMPLATE,
@@ -176,7 +178,16 @@ def hide_tokens_in_logs():
         logging.getLogger(name).addFilter(HideTokens())
 
 
+def warn_about_settings():
+    if make_url(SQLALCHEMY_DATABASE_URL).password == "12341234":
+        logger.warning(
+            "The database still uses the default password of old installers. "
+            "Change it as described in docs/migration.md, Database passwords."
+        )
+
+
 async def main():
+    warn_about_settings()
     if not DEBUG:
         app.mount(
             DASHBOARD_PATH,

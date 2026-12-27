@@ -50,6 +50,7 @@ In PowerShell, set `$env:VITE_BASE_API = 'http://localhost:8000/api/'` before ru
 - After a change that affects many users, commit and call `marznode.operations.resync_nodes` once with the ids of the affected nodes. Use `update_user` only for a single user. When calls for one node overlap, the newest one decides whether the node is healthy.
 - `User` and `UserResponse` in `app/models/user.py` also load stored rows, so they only normalize values. Checks that can refuse a value belong to `UserCreate`. Background jobs wrap each record in `isolated` from `app/tasks/isolation.py`, so that one failure does not stop the job, and commit inside it. Cover new jobs in `tests/test_background_jobs.py`.
 - Before deleting hosts, or inbounds and nodes that own them, call `crud.unchain_hosts`. It leaves a null step in other hosts' chains, and subscriptions skip those hosts. `chain_ids` does not show that step, so saving the same ids leaves the chain as it is and only `null` always clears it. SQLite does not enforce foreign keys here, so also remove link rows explicitly.
+- The installer `script.sh` downloads the files in `deploy/` and `.env.example` from `master`, so keep them compatible with the published script. Database templates must work with `tools/migration_server.py`, which reads the credentials from the service environment.
 - Keep secrets out of the repository, including local environment files, databases, private keys and tokens.
 
 ## Verify changes

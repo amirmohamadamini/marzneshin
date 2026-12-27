@@ -124,6 +124,76 @@ Stop if either command fails. Downgrade refuses to drop a table with pending sam
 
 Optional slow-query warnings are disabled by default. To enable them, set `SQLALCHEMY_SLOW_QUERY_MS=250` and restart. Remove the setting or set it to zero to disable them.
 
+## Installed files and passwords
+
+The installer takes its Compose files, `.env.example` and the sample Xray config from this repository. New directories are readable by root only. `docker-compose.yml` and `.env` have mode 600, and a new SQLite database can only be read by the user that runs the panel. Docker Compose needs `sudo` to read these files.
+
+`sudo marzneshin update` finds the publishing repository by its permanent GitHub number, saved in `/etc/opt/marzneshin/repository_id`, so renaming the repository does not break updates. It stops if the saved name belongs to another repository. If you installed from your own fork before this file existed, confirm it once with `sudo MARZNESHIN_REPO=owner/repository marzneshin update`. An update removes access for other users from existing SQLite files when the panel runs as root. It does not change directories, certificates or the files of a [non-root panel](#optional-non-root-panel). To tighten older files by hand, run the following. Skip the data directory if a reverse proxy reads a socket or certificates there as another user.
+
+```sh
+sudo chmod 600 /etc/opt/marzneshin/.env /etc/opt/marzneshin/docker-compose.yml
+sudo chmod 700 /etc/opt/marzneshin /var/lib/marzneshin /var/lib/marznode
+```
+
+### Database passwords
+
+New MySQL and MariaDB installations get two random passwords in `/etc/opt/marzneshin/.env`. The panel uses its own account with `DB_PASSWORD`. `DB_ROOT_PASSWORD` is for administration. They take effect only when the database is created. Changing `.env` later does not change them inside the database.
+
+Older installers used the same published root password on every server. `marzneshin update` and the panel log warn about it. Change it as soon as possible with these steps, as root in Bash. They cause a short outage. For custom deployments, adjust the project name and the files.
+
+```bash
+cd /etc/opt/marzneshin
+umask 077
+client=$(docker compose -p marzneshin exec -T db sh -c 'command -v mariadb || command -v mysql')
+dump=$(docker compose -p marzneshin exec -T db sh -c 'command -v mariadb-dump || command -v mysqldump')
+
+# 1. Back up the database and the settings.
+backup=$(mktemp -d /var/backups/marzneshin-password.XXXXXX)
+cp -p docker-compose.yml .env "$backup"
+docker compose -p marzneshin stop marzneshin
+docker compose -p marzneshin exec -T db "$dump" -uroot -p12341234 --single-transaction --routines --events marzneshin > "$backup/database.sql"
+tail -n 1 "$backup/database.sql"   # must say: Dump completed
+
+# 2. Save a new password in .env and set it inside the database.
+password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+printf '\nDB_ROOT_PASSWORD=%s\n' "$password" >> .env
+chmod 600 .env docker-compose.yml
+printf "ALTER USER IF EXISTS 'root'@'%%' IDENTIFIED BY '%s';\nALTER USER IF EXISTS 'root'@'localhost' IDENTIFIED BY '%s';\n" "$password" "$password" |
+  docker compose -p marzneshin exec -T db "$client" -uroot -p12341234
+
+# 3. Read the password from .env in the connection URL and the database service.
+sed -i -E 's/:12341234@/:${DB_ROOT_PASSWORD}@/; s/(ROOT_PASSWORD:) *["'\'']?12341234["'\'']?$/\1 "${DB_ROOT_PASSWORD}"/' docker-compose.yml
+grep -n 12341234 docker-compose.yml   # must print nothing; edit a custom healthcheck by hand
+docker compose -p marzneshin up -d
+
+# 4. Verify after about 30 seconds: "Access denied" for the old password.
+docker compose -p marzneshin exec -T db "$client" -h 127.0.0.1 -uroot -p12341234 -e 'SELECT 1'
+```
+
+The `ALTER USER` statements cover the root accounts that the official images create. List others with `SELECT user, host FROM mysql.user`. Then check that you can log in and that traffic counters move. Older panel images work with the new password too. To return to the old settings, restore the password in the database first and then the two saved files. Keep the backup private and delete it when it is no longer needed. If untrusted people could use this server or its VPN before the change, also set new admin passwords and review the list of admins.
+
+### Private destinations in Xray
+
+The sample Xray config sends connections to private addresses to `block`. With `"domainStrategy": "AsIs"`, as in older samples, Xray compares such rules only with destinations given as an address, not with names. The current [sample](../deploy/xray_config.json) uses `IPOnDemand` and blocks `localhost` names. Your own config is never overwritten, so change it in the dashboard or in `/var/lib/marznode/xray_config.json`:
+
+1. Set `routing.domainStrategy` to `"IPOnDemand"`. Xray then resolves a name when it reaches a rule with an `ip` condition.
+2. Keep the rule for `geoip:private` before any rule that sends traffic out.
+3. Add a rule for `"domain": ["domain:localhost", "domain:localdomain"]` with `"outboundTag": "block"`.
+
+Do the same on every node. This is one layer of protection, because a name can resolve differently when Xray connects. Keep strong passwords on local services as well. Xray 25.2.21, the version in the current node image, needs these rules. Newer Xray versions also block private addresses in the `freedom` outbound by default.
+
+### Mutual TLS for the local node
+
+By default the panel reaches the node on the same host over a plain connection on `127.0.0.1:53042`, which any local program can use too. As an option, let both sides prove who they are with certificates:
+
+```sh
+sudo marzneshin node-tls
+```
+
+The command saves the panel certificate as `/var/lib/marznode/client.pem`, turns on TLS for the `marznode` service in `docker-compose.yml`, switches the local node in the panel to the `grpclib` connection and restarts both. VPN connections of this node drop for a moment. It needs the standard installation and a panel version with `marzneshin cli node`. If it stops halfway, fix the reported problem and run it again. If you use `NODE_TLS_CA_FILE`, the generated node certificate must be trusted by that file too.
+
+To go back, restore `docker-compose.yml.before-node-tls` as `docker-compose.yml`, set the connection of the node to `grpcio` in the dashboard and run `sudo marzneshin restart`.
+
 ## Subscription templates in the panel
 
 Revision `3c9e1f7a2b64` adds the `subscription_templates` table and three nullable host columns: `xray_template_id`, `sing_box_override` and `clash_override`. Existing installs behave as before until an admin saves a template. The `*_SUBSCRIPTION_TEMPLATE` files in `.env` still apply when no panel default exists for a format. A panel default takes priority over them once set.
@@ -197,7 +267,7 @@ Stop here if the panel is missing, the revision is unknown or newer, or you cann
 
 Check `SQLALCHEMY_DATABASE_URL` in the active service environment and `.env` privately. Compose's `environment` can override `env_file`. Do not share credentials or unredacted Compose output.
 
-> **SQLite users:** The [upstream installer](https://github.com/marzneshin/marzneshin-deploy/blob/master/docker-compose-sqlite.yml) normally sets `sqlite:////var/lib/marzneshin/db.sqlite3`. Replacing the whole Compose file with the [repository sample](../docker-compose.yml) can lose this setting. The default relative URL `sqlite:///db.sqlite3` points inside the container at `/app/db.sqlite3`. If the live database is in the container layer, stop the panel, copy the database and any journal/WAL files to persistent storage, then verify the mount and absolute URL **before recreating the container**.
+> **SQLite users:** The [upstream installer](https://github.com/marzneshin/marzneshin-deploy/blob/master/docker-compose-sqlite.yml) and [this one](../deploy/docker-compose-sqlite.yml) normally set `sqlite:////var/lib/marzneshin/db.sqlite3`. Replacing the whole Compose file with the [repository sample](../docker-compose.yml) can lose this setting. The default relative URL `sqlite:///db.sqlite3` points inside the container at `/app/db.sqlite3`. If the live database is in the container layer, stop the panel, copy the database and any journal/WAL files to persistent storage, then verify the mount and absolute URL **before recreating the container**.
 
 ### 2. Pull the fork and save the old image
 

@@ -31,4 +31,5 @@ WORKDIR /app
 COPY . /app
 COPY --from=dependencies --chmod=0755 /cli.py /app/marzneshin-cli.py
 
-CMD ["python", "-c", "import os, subprocess; subprocess.run(['alembic', 'upgrade', 'head'], check=True); os.execlp('python3', 'python3', 'main.py')"]
+# The SQLite file holds keys and password hashes, so no other user may read it.
+CMD ["python", "-c", "import os, subprocess; os.umask(0o077); subprocess.run(['alembic', 'upgrade', 'head'], check=True); os.execlp('python3', 'python3', 'main.py')"]
