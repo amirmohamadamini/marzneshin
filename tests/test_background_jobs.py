@@ -73,7 +73,7 @@ def engine(monkeypatch):
 @pytest.fixture
 def node(monkeypatch):
     """The node of every user. It remembers the last update of each."""
-    node = SimpleNamespace(sent={})
+    node = SimpleNamespace(sent={}, accepts_updates=True)
 
     async def update_user(user, inbounds):
         node.sent[user.username] = list(inbounds)

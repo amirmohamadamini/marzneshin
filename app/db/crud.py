@@ -1,4 +1,5 @@
 import json
+import logging
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -63,6 +64,8 @@ from app.models.user import (
     InvalidExpiry,
     expiry_error,
 )
+
+logger = logging.getLogger(__name__)
 
 USER_ONLINE_WINDOW = timedelta(seconds=30)
 
@@ -1266,6 +1269,54 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
     db.commit()
     db.refresh(dbnode)
     return dbnode
+
+
+CERTIFICATE_CHANGED = (
+    "The node shows a different certificate, so the panel sends it nothing. "
+    "Accept the new certificate if you expected the change."
+)
+
+
+def check_node_certificate(db: Session, node_id: int, fingerprint: str):
+    """Store the first certificate of a node. Afterwards, return False for
+    any other one until `accept_node_certificate` is called."""
+    dbnode = db.get(Node, node_id)
+    if dbnode is None:
+        return False
+    if dbnode.certificate_fingerprint is None:
+        logger.warning(
+            "Node %i: trusting its certificate on first use (SHA-256 %s)",
+            node_id,
+            fingerprint,
+        )
+        dbnode.certificate_fingerprint = fingerprint
+    matches = dbnode.certificate_fingerprint == fingerprint
+    if matches and dbnode.refused_fingerprint:
+        dbnode.refused_fingerprint = dbnode.message = None
+    elif not matches:
+        dbnode.refused_fingerprint = fingerprint
+        dbnode.message = CERTIFICATE_CHANGED
+    db.commit()
+    return matches
+
+
+def accept_node_certificate(
+    db: Session, dbnode: Node, fingerprint: str
+) -> bool:
+    """Trust the certificate that was refused, unless it changed again."""
+    accepted = db.execute(
+        update(Node)
+        .where(Node.id == dbnode.id, Node.refused_fingerprint == fingerprint)
+        .values(
+            certificate_fingerprint=fingerprint,
+            refused_fingerprint=None,
+            message=None,
+        )
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    db.refresh(dbnode)
+    return bool(accepted)
 
 
 def update_node_status(

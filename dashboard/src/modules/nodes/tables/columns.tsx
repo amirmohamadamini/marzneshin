@@ -20,7 +20,16 @@ export const columns = (actions: ColumnActions<NodeType>): ColumnDef<NodeType>[]
     {
         accessorKey: "status",
         header: ({ column }) => <DataTableColumnHeader title={i18n.t('status')} column={column} />,
-        cell: ({ row }) => <NodesStatusBadge status={NodesStatus[row.original.status]} />,
+        cell: ({ row }) => (
+            <div className="flex flex-col gap-1">
+                <NodesStatusBadge status={NodesStatus[row.original.status]} />
+                {row.original.refused_fingerprint && (
+                    <span className="text-xs text-destructive">
+                        {i18n.t('page.nodes.certificate-changed.title')}
+                    </span>
+                )}
+            </div>
+        ),
     },
     {
         accessorKey: "address",

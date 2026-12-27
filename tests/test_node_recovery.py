@@ -6,6 +6,8 @@ import pytest
 from grpc import ChannelConnectivity, RpcError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import marznode
+from app.marznode import operations
 from app.marznode.base import MarzNodeBase
 from app.marznode.grpcio import MarzNodeGRPCIO
 from app.marznode.grpclib import MarzNodeGRPCLIB
@@ -244,3 +246,72 @@ def test_shutdown_closes_registered_nodes(monkeypatch):
     assert not panel.marznode.nodes
     for node in nodes:
         node.stop.assert_awaited_once()
+
+
+def queued(node):
+    items = []
+    while not node._updates_queue.empty():
+        revision, update = node._updates_queue.get_nowait()
+        if revision == node._cleanup_revision:
+            items.append(update["user"])
+    return items
+
+
+def test_updates_are_kept_only_while_a_node_can_use_them(monkeypatch):
+    """A change made at any time is in the list or sent after it."""
+    model = SimpleNamespace(model_validate=lambda user: user.name)
+    monkeypatch.setattr(operations, "User", model)
+    inbound = SimpleNamespace(node_id=17, tag="in")
+
+    async def update(name):
+        operations.update_user(
+            SimpleNamespace(name=name, inbounds=[inbound], is_active=True)
+        )
+        await asyncio.sleep(0)
+
+    async def run():
+        node = client(MarzNodeGRPCIO)
+        node._updates_queue = asyncio.Queue()
+        monkeypatch.setattr(marznode, "nodes", {17: node})
+        await update("before the connection")
+        assert node._updates_queue.empty()
+        # Left over from an earlier connection.
+        await node.update_user("left over")
+
+        async def during(users):
+            # The list is read already.
+            await update("during the snapshot")
+
+        node._repopulate_users.side_effect = during
+        await node._snapshot()
+        await update("after the snapshot")
+        assert queued(node) == ["during the snapshot", "after the snapshot"]
+
+        node._repopulate_users.side_effect = OSError
+        node.synced = False
+        with pytest.raises(OSError):
+            await node._snapshot()
+        await update("after a failure")
+        assert queued(node) == []
+
+    asyncio.run(run())
+
+
+def test_restart_stops_the_stream_before_the_new_list():
+    async def run():
+        node = client(MarzNodeGRPCIO)
+        node._stub = SimpleNamespace(RestartBackend=AsyncMock())
+        node._stream_user_updates = AsyncMock(side_effect=asyncio.Event().wait)
+        await node._ensure_stream()
+        first = node._streaming_task
+
+        async def repopulate(users):
+            assert first.done() and node._streaming_task is None
+
+        node._repopulate_users.side_effect = repopulate
+        await node.restart_backend("xray", "{}", 1)
+        assert node.synced and not node._streaming_task.done()
+        assert node._streaming_task is not first
+        await node._stop_stream()
+
+    asyncio.run(run())

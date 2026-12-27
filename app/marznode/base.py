@@ -31,7 +31,14 @@ class MarzNodeBase(ABC):
         self._sync_lock = asyncio.Lock()
         self._streaming_task = None
         self.synced = False
+        self._collecting = False
         self._unhealthy_reported = False
+
+    @property
+    def accepts_updates(self) -> bool:
+        """Whether single updates can reach the node. Otherwise the next full
+        user list, which is read after this, contains the change."""
+        return self.synced or self._collecting
 
     async def _stop_stream(self):
         if self._streaming_task is not None:
@@ -130,20 +137,28 @@ class MarzNodeBase(ABC):
                 return update
 
     async def _snapshot(self, *, cleanup=False):
+        if not cleanup:
+            # The list read below contains every change queued so far. Sent
+            # after it, an old update would undo a newer one.
+            self._cleanup_revision += 1
         revision = self._cleanup_revision
         # Each list_users call owns its session. Keep large cleanup batches
         # from serializing all affected nodes on the event loop.
-        users = (
-            await asyncio.to_thread(self.list_users)
-            if cleanup
-            else self.list_users()
-        )
-        await self._repopulate_users(users)
-        if revision != self._cleanup_revision:
-            # A cleanup committed while reconnecting. Let the monitor retry.
-            raise RuntimeError("Snapshot superseded by cleanup")
-        self._sent_revision = revision
-        self.synced = True
+        self._collecting = True
+        try:
+            users = (
+                await asyncio.to_thread(self.list_users)
+                if cleanup
+                else self.list_users()
+            )
+            await self._repopulate_users(users)
+            if revision != self._cleanup_revision:
+                # A cleanup committed while reconnecting. Let the monitor retry.
+                raise RuntimeError("Snapshot superseded by cleanup")
+            self._sent_revision = revision
+            self.synced = True
+        finally:
+            self._collecting = False
 
     async def sync_after_cleanup(self) -> bool:
         # A queued SyncUsers message has no per-user acknowledgement. Replace
@@ -215,7 +230,10 @@ class MarzNodeBase(ABC):
                         ),
                     )
                 )
+                # An update still under way must not arrive after the new list.
+                await self._stop_stream()
                 await self._sync()
+                self._streaming_task = asyncio.create_task(self._run_stream())
             except (Exception, asyncio.CancelledError) as exc:
                 # Wake the READY monitor even when only the restart RPC failed.
                 # The monitor drains the cancelled stream before resyncing.

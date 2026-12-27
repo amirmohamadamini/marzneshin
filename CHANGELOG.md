@@ -32,6 +32,10 @@
 - Turning off **Modify users access** for an admin now also blocks creating users.
 - When an admin edits a user, services that were withdrawn from that admin are removed from the user. Edits by sudo admins keep them.
 - A sudo admin can no longer be saved as disabled, because the switch never applied to sudo accounts. Accounts already stored that way keep working and can be edited.
+- The panel remembers the TLS certificate of each `grpclib` node from the first connection on. If a node later shows another one, the panel sends it nothing until a sudo admin accepts the new certificate under **Nodes → Info**. This does not apply with `NODE_TLS_CA_FILE`. Revision `8e4b7d1c3a52` adds the columns. See [node certificates](docs/migration.md#node-certificates).
+- New nodes can use the unencrypted `grpcio` connection only on the panel's own host. Existing nodes keep working and the panel logs a warning for them.
+- Traffic reported by a node counts only for users it serves or served in the last day. Impossible amounts are ignored and logged.
+- Restarting a backend no longer lets an older update overwrite the new user list, and changes made while a node is offline no longer wait in memory. The node gets the full list when it returns.
 - **Everyone logs in once more after this update.** Admin sessions are now tied to the stored password and end when it changes in any way, including a database restore. API integrations with a stored token need a new one, also with `JWT_ACCESS_TOKEN_EXPIRE_MINUTES=0`. See [login limit and sessions](docs/migration.md#login-limit-and-password-length).
 - An open node log closes within a few seconds when the admin's session ends or loses sudo access.
 - Admin login also answers 429 after 100 failed attempts from one client for any usernames, and blocked usernames stay blocked for the full five minutes. Private addresses and Unix sockets are exempt from this second limit.

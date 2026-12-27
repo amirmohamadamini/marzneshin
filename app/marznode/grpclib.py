@@ -1,5 +1,6 @@
 import asyncio
 import atexit
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -23,8 +24,44 @@ DIRECT_CONNECT_TIMEOUT = 2
 PROXY_CONNECT_TIMEOUT = 10
 
 
-class ProxiedChannel(Channel):
-    """A grpclib channel that reaches the node through a proxy.
+class CertificateRefused(ConnectionError):
+    """The node shows another certificate than before."""
+
+
+class NodeChannel(Channel):
+    """A grpclib channel that checks the node's certificate on each connection.
+
+    `check_certificate` gets the SHA-256 fingerprint before any request is
+    sent. Leave it out if the TLS context verifies the node already.
+    """
+
+    def __init__(self, *args, check_certificate=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._check_certificate = check_certificate
+
+    async def _open(self) -> H2Protocol:
+        return await super()._create_connection()
+
+    async def _create_connection(self) -> H2Protocol:
+        protocol = await self._open()
+        if self._check_certificate is None:
+            return protocol
+        transport = protocol.connection._transport
+        try:
+            certificate = transport.get_extra_info("ssl_object").getpeercert(
+                binary_form=True
+            )
+            fingerprint = hashlib.sha256(certificate).hexdigest()
+            if not self._check_certificate(fingerprint):
+                raise CertificateRefused
+        except BaseException:
+            transport.abort()
+            raise
+        return protocol
+
+
+class ProxiedChannel(NodeChannel):
+    """A channel that reaches the node through a proxy.
 
     The proxy only relays TCP: TLS and gRPC run end to end with the node.
     """
@@ -33,7 +70,7 @@ class ProxiedChannel(Channel):
         super().__init__(*args, **kwargs)
         self._proxy_url = proxy_url
 
-    async def _create_connection(self) -> H2Protocol:
+    async def _open(self) -> H2Protocol:
         proxy = Proxy.from_url(self._proxy_url)
         sock = await proxy.connect(
             dest_host=self._host,
@@ -81,13 +118,21 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
             key.write_text(ssl_key, encoding="ascii")
             ctx = create_secure_context(str(cert), str(key), NODE_TLS_CA_FILE)
 
+        # A certificate from a trusted issuer can be renewed at any time.
+        check = None if NODE_TLS_CA_FILE else self.check_certificate
         if proxy_url:
             self._channel = ProxiedChannel(
-                self._address, self._port, ssl=ctx, proxy_url=proxy_url
+                self._address,
+                self._port,
+                ssl=ctx,
+                proxy_url=proxy_url,
+                check_certificate=check,
             )
             self._connect_timeout = PROXY_CONNECT_TIMEOUT + 2
         else:
-            self._channel = Channel(self._address, self._port, ssl=ctx)
+            self._channel = NodeChannel(
+                self._address, self._port, ssl=ctx, check_certificate=check
+            )
         self._stub = MarzServiceStub(self._channel)
         self._monitor_task = asyncio.create_task(self._monitor_channel())
         atexit.register(self._channel.close)

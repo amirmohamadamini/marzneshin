@@ -6,9 +6,7 @@ import i18n from "@marzneshin/features/i18n";
 import { errorDetail } from "./error-detail";
 import { NodesQueryFetchKey } from "./nodes.query";
 
-type UpdatedNode = NodeType & { message?: string | null };
-
-export async function fetchUpdateNode(node: NodeType): Promise<UpdatedNode> {
+export async function fetchUpdateNode(node: NodeType): Promise<NodeType> {
     return fetch(`/nodes/${node.id}`, { method: 'put', body: node }).then((node) => {
         return node;
     });
@@ -22,7 +20,7 @@ const handleError = (error: Error, value: NodeType) => {
         })
 }
 
-const handleSuccess = (value: UpdatedNode) => {
+const handleSuccess = (value: NodeType) => {
     toast.success(
         i18n.t('events.update.success.title', { name: value.name }),
         {

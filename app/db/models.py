@@ -598,6 +598,10 @@ class Node(Base):
     address = Column(String(256))
     port = Column(Integer)
     proxy_url = Column(String(512))
+    # SHA-256 of the certificate in use, and of a different one that the node
+    # showed later and that a sudo admin has not accepted yet.
+    certificate_fingerprint = Column(String(64))
+    refused_fingerprint = Column(String(64))
     xray_version = Column(String(32))
     inbounds = relationship(
         "Inbound", back_populates="node", cascade="all, delete"

@@ -22,6 +22,7 @@ from app.dependencies import (
     get_admin,
 )
 from app.models.node import (
+    NodeCertificate,
     NodeCreate,
     NodeModify,
     NodeResponse,
@@ -33,6 +34,7 @@ from app.models.node import (
 )
 from app.models.system import TrafficUsageSeries
 from app.utils.proxy import proxy_update
+from app.utils.system import is_loopback
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["Node"])
@@ -43,6 +45,17 @@ USERS_REMAIN = (
     "The node could not be told to disconnect its users. "
     "Stop Marznode on that server to end their access."
 )
+
+
+def _check_encryption(address, connection_backend):
+    if connection_backend == NodeConnectionBackend.grpcio and not is_loopback(
+        address
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="grpcio is not encrypted, so it works only for a node on "
+            "this host. Use grpclib.",
+        )
 
 
 @router.get("", response_model=Page[NodeResponse])
@@ -65,6 +78,7 @@ def get_nodes(
 
 @router.post("", response_model=NodeResponse)
 async def add_node(new_node: NodeCreate, db: DBDep, admin: SudoAdminDep):
+    _check_encryption(new_node.address, new_node.connection_backend)
     try:
         db_node = crud.create_node(db, new_node)
     except sqlalchemy.exc.IntegrityError:
@@ -194,6 +208,15 @@ async def modify_node(
             detail="A proxy needs the grpclib connection backend",
         )
 
+    connection = db_node.address, db_node.connection_backend
+    changed = (
+        modified_node.address or connection[0],
+        modified_node.connection_backend or connection[1],
+    )
+    # Nodes saved that way before keep working until they are changed.
+    if changed != connection:
+        _check_encryption(*changed)
+
     db_node = crud.update_node(db, db_node, modified_node)
 
     disabled = db_node.status == NodeStatus.disabled
@@ -208,6 +231,32 @@ async def modify_node(
         await marznode.operations.add_node(db_node, certificate)
 
     logger.info("Node `%s` modified", db_node.name)
+    return db_node
+
+
+@router.post("/{node_id}/accept-certificate", response_model=NodeResponse)
+async def accept_certificate(
+    node_id: int, certificate: NodeCertificate, db: DBDep, admin: SudoAdminDep
+):
+    """
+    Trust the certificate in **refused_fingerprint** from now on
+
+    Compare it with the certificate on the node's server first.
+    """
+    db_node = crud.get_node_by_id(db, node_id)
+    if not db_node:
+        raise HTTPException(status_code=404, detail="Node not found")
+    if not crud.accept_node_certificate(db, db_node, certificate.fingerprint):
+        raise HTTPException(
+            status_code=409, detail="The node does not show this certificate"
+        )
+    logger.info(
+        "Certificate of node `%s` accepted by `%s`",
+        db_node.name,
+        admin.username,
+    )
+    if db_node.status != NodeStatus.disabled:
+        await marznode.operations.add_node(db_node, get_tls_certificate(db))
     return db_node
 
 

@@ -15,10 +15,12 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     Admin,
     AdminQuota,
+    Inbound,
     Node,
     NodeUsage,
     NodeUserUsage,
     PendingUsage,
+    Service,
     User,
 )
 from app.models.notification import UserNotification
@@ -54,6 +56,12 @@ def recorder_db(monkeypatch):
     monkeypatch.setattr(record_usages, "datetime", FrozenDateTime)
     monkeypatch.setattr(record_usages, "GetDB", lambda: Session(engine))
     monkeypatch.setattr(threshold, "NOTIFY_REACHED_USAGE_PERCENT", 80)
+    # Most samples here have no services. The check has its own tests below.
+    monkeypatch.setattr(
+        record_usages,
+        "_served_users",
+        lambda db, node_id, samples, now: samples,
+    )
 
     yield engine, statements
     engine.dispose()
@@ -732,3 +740,123 @@ def test_cleanup_limit_date_starts_only_on_crossing(recorder_db):
         user.traffic_reset_at = datetime.utcnow()
         db.commit()
         assert user.limited_since is None
+
+
+REAL_SERVED_USERS = record_usages._served_users
+
+
+@pytest.fixture
+def served(recorder_db, monkeypatch):
+    """Node 11 serves user 1, and served user 2 until an hour ago."""
+    monkeypatch.setattr(record_usages, "_served_users", REAL_SERVED_USERS)
+    engine, _ = recorder_db
+    with Session(engine) as db:
+        inbound = Inbound(id=5, tag="in", config="{}", node_id=11)
+        service = Service(id=6, name="plan", inbounds=[inbound])
+        db.add_all([Node(id=11, name="first"), Node(id=12, name="second")])
+        db.flush()
+        db.add(service)
+        db.add_all(
+            [
+                User(id=1, username="now", key="a1", services=[service]),
+                User(id=2, username="before", key="a2"),
+                User(id=3, username="never", key="a3"),
+                User(id=4, username="long-ago", key="a4"),
+            ]
+        )
+        db.flush()
+        for uid, node_id, age in ((2, 11, 1), (3, 12, 1), (4, 11, 48)):
+            db.add(
+                NodeUserUsage(
+                    user_id=uid,
+                    node_id=node_id,
+                    created_at=HOUR - timedelta(hours=age),
+                    used_traffic=1,
+                )
+            )
+        db.commit()
+    return engine
+
+
+def poll(monkeypatch, coefficient, samples):
+    node = make_node(coefficient, samples)
+    monkeypatch.setattr(record_usages.marznode, "nodes", {11: node})
+    asyncio.run(record_usages.record_user_usages())
+
+
+def used(engine):
+    with Session(engine) as db:
+        rows = db.execute(select(User.id, User.used_traffic).order_by(User.id))
+        return dict(rows.all())
+
+
+def test_node_counts_traffic_only_for_its_users(served, monkeypatch, caplog):
+    samples = [(uid, 10) for uid in (1, 2, 3, 4, 99)]
+    poll(monkeypatch, 1, samples)
+    assert used(served) == {1: 10, 2: 10, 3: 0, 4: 0}
+    assert "traffic for 3 users it does not serve" in caplog.text
+    with Session(served) as db:
+        recorded = select(NodeUserUsage.user_id).where(
+            NodeUserUsage.created_at == HOUR
+        )
+        assert set(db.scalars(recorded)) == {1, 2}
+        assert not db.scalar(select(PendingUsage.node_id))
+        # The node's own total still shows what it reported.
+        assert db.scalar(select(NodeUsage.downlink)) == 50
+
+
+LIMIT = record_usages.MAX_USER_SAMPLE
+
+
+@pytest.mark.parametrize(
+    "coefficient,bad",
+    [
+        (1, [(1, LIMIT + 1)]),
+        (1, [(1, 2**64 - 1)]),
+        # The limit holds for the counted traffic of one user in one reply.
+        (4, [(1, LIMIT // 2)]),
+        (1, [(1, LIMIT // 2 + 1)] * 2),
+    ],
+)
+def test_impossible_traffic_is_ignored(
+    served, monkeypatch, caplog, coefficient, bad
+):
+    poll(monkeypatch, coefficient, [*bad, (2, 10)])
+    assert used(served) == {1: 0, 2: 10 * coefficient, 3: 0, 4: 0}
+    assert "impossible traffic for 1 users" in caplog.text
+
+
+def test_largest_possible_traffic_counts(served, monkeypatch):
+    poll(monkeypatch, 1, [(1, LIMIT)])
+    assert used(served)[1] == LIMIT
+
+
+def test_impossible_node_total_is_ignored(served, monkeypatch):
+    monkeypatch.setattr(record_usages, "MAX_NODE_SAMPLE", 15)
+    poll(monkeypatch, 1, [(1, 8), (2, 8)])
+    assert used(served) == {1: 0, 2: 0, 3: 0, 4: 0}
+
+
+def test_saved_sample_with_impossible_traffic_is_ignored(served, monkeypatch):
+    with Session(served) as db:
+        # Saved by an older panel.
+        db.add(
+            PendingUsage(
+                node_id=11,
+                token="old",
+                recorded_at=NOW,
+                raw=2**62,
+                samples=[
+                    {"uid": 1, "value": 2**62},
+                    {"uid": 2, "value": 10},
+                    {"uid": 3, "value": -5},
+                ],
+            )
+        )
+        db.commit()
+    monkeypatch.setattr(record_usages.marznode, "nodes", {})
+    asyncio.run(record_usages.record_user_usages())
+    assert used(served) == {1: 0, 2: 10, 3: 0, 4: 0}
+    with Session(served) as db:
+        assert not db.scalar(select(PendingUsage.node_id))
+        assert db.scalar(select(NodeUsage.downlink)) == 0
