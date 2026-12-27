@@ -150,9 +150,10 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
         return cleared
 
     async def _monitor_channel(self):
+        synced_connection = None
         while True:
             try:
-                await asyncio.wait_for(
+                connection = await asyncio.wait_for(
                     self._channel.__connect__(), timeout=self._connect_timeout
                 )
             except Exception as exc:
@@ -160,7 +161,12 @@ class MarzNodeGRPCLIB(MarzNodeBase, MarzNodeDB):
                 self._sync_failed("connection", exc)
             else:
                 try:
+                    if connection is not synced_connection:
+                        # grpclib reconnects on its own, and updates written
+                        # to a dying connection are lost without an error.
+                        await self._disconnect()
                     await self._ensure_stream()
+                    synced_connection = connection
                 except Exception as exc:
                     self._sync_failed("snapshot", exc)
             await asyncio.sleep(10)
