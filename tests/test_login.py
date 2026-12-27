@@ -280,16 +280,51 @@ def test_token_is_masked_in_web_server_logs():
             "/api/nodes/1/xray/logs?a=1&token=ey.secret.sig",
         )
         logging.getLogger("uvicorn.error").error("GET /?token=ey.secret.sig")
+        for tail in ("", "/xray", "/usage?start=1"):
+            logging.getLogger("uvicorn.error").error(
+                '%s - "GET %s HTTP/1.1"', "x", f"/sub/bob/secretkey{tail}"
+            )
     finally:
         for name in names:
             logger = logging.getLogger(name)
             logger.removeHandler(keep)
             for f in list(logger.filters):
                 logger.removeFilter(f)
-    assert len(lines) == 3
+    assert len(lines) == 6
     assert "secret" not in "".join(lines)
     assert "/api/x?token=***&a=1" in lines[0] and "200" in lines[0]
     assert lines[1].endswith('logs?a=1&token=***" [accepted]')
+    assert "/sub/bob/*** HTTP" in lines[3]
+    assert "/sub/bob/***/xray" in lines[4]
+    assert "/sub/bob/***/usage?start=1" in lines[5]
+
+
+@pytest.mark.parametrize(
+    "settings,warned",
+    [
+        ({}, True),
+        ({"UVICORN_HOST": "127.0.0.1"}, False),
+        ({"UVICORN_UDS": "/run/panel.sock"}, False),
+        ({"UVICORN_SSL_CERTFILE": "cert.pem"}, False),
+    ],
+)
+def test_startup_warns_about_unencrypted_logins(
+    monkeypatch, caplog, settings, warned
+):
+    defaults = {
+        "UVICORN_HOST": "0.0.0.0",
+        "UVICORN_UDS": None,
+        "UVICORN_SSL_CERTFILE": None,
+    }
+    for name, value in {**defaults, **settings}.items():
+        monkeypatch.setattr(marzneshin, name, value)
+    marzneshin.warn_about_settings()
+    assert ("without TLS" in caplog.text) is warned
+
+
+def test_api_schema_is_private_unless_docs_are_on():
+    assert not marzneshin.DOCS
+    assert not marzneshin.app.openapi_url
 
 
 @pytest.mark.parametrize(

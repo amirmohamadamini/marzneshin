@@ -9,7 +9,10 @@ import pytest
 PARALLEL = """
 import asyncio
 
-from app.db import GetDB
+from sqlalchemy import event, inspect
+
+from app.db import GetDB, crud
+from app.db.base import engine
 from app.db.models import InboundHost, User
 from app.marzneshin import app
 
@@ -57,6 +60,16 @@ async def get():
 async def main():
     return await asyncio.gather(*(get() for _ in range(40)))
 
+
+# Recording the visit needs no connection besides the request's own.
+with GetDB() as db:
+    user = crud.get_user(db, "alice")
+    before = engine.pool.checkedout()
+    checkouts = []
+    event.listen(engine, "checkout", lambda *a: checkouts.append(1))
+    crud.update_user_sub(db, user, "agent")
+    assert not checkouts and engine.pool.checkedout() <= before
+    assert "username" not in inspect(user).expired_attributes
 
 results = asyncio.run(main())
 assert results == [(200, True)] * 40, results

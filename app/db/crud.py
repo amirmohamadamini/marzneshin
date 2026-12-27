@@ -931,15 +931,22 @@ def revoke_user_sub(db: Session, dbuser: User):
 
 
 def update_user_sub(db: Session, dbuser: User, user_agent: str):
-    with db.get_bind().begin() as conn:
-        conn.execute(
-            update(User)
-            .where(User.id == dbuser.id)
-            .values(
-                sub_updated_at=datetime.utcnow(),
-                sub_last_user_agent=user_agent,
-            )
+    # On the request's own connection: a second one per request could leave
+    # the pool empty. The user stays loaded, so nothing is read again.
+    db.execute(
+        update(User)
+        .where(User.id == dbuser.id)
+        .values(
+            sub_updated_at=datetime.utcnow(),
+            sub_last_user_agent=user_agent[:512],
         )
+        .execution_options(synchronize_session=False)
+    )
+    expire_on_commit, db.expire_on_commit = db.expire_on_commit, False
+    try:
+        db.commit()
+    finally:
+        db.expire_on_commit = expire_on_commit
 
 
 def reset_all_users_data_usage(db: Session, admin: Optional[Admin] = None):

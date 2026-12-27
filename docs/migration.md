@@ -104,6 +104,8 @@ Set `SQLALCHEMY_DATABASE_URL` explicitly to the existing database in the Compose
 
 ### Database revisions
 
+Revision `c71f0a9d5e28` clears the subscription support link if it is still the original `t.me/support`, which does not belong to your panel. Links you set yourself stay. A downgrade does not bring the old value back.
+
 Revision `8e4b7d1c3a52` adds two columns for [node certificates](#node-certificates). Startup runs the upgrade. To roll back, stop the panel and run `alembic downgrade 5d2a8c6e9f13` with the new image before starting the older one. This forgets the stored certificates.
 
 Revision `162f0baf374f` adds an optional `proxy_url` to each node. Existing nodes get no proxy and keep connecting directly. Startup runs the upgrade. To roll back, stop the panel and run `alembic downgrade 61b7ca2de5f4` with the new image before starting the older one. This removes every saved node proxy.
@@ -125,6 +127,10 @@ docker compose run --rm --no-deps marzneshin alembic downgrade 57eba0a293f2
 Stop if either command fails. Downgrade refuses to drop a table with pending samples. Resolve the database error and drain again. Do not truncate pending records. After a successful downgrade, restore the previous image and verify counters. The recorder can only recover samples already saved by the panel. Usage received just before a crash can still be lost before the first database commit. Recovery preserves lifetime usage across quota resets and excludes samples from before the reset from current usage. Deleted nodes cannot receive hourly rows, but their saved samples still contribute to existing user counters.
 
 Optional slow-query warnings are disabled by default. To enable them, set `SQLALCHEMY_SLOW_QUERY_MS=250` and restart. Remove the setting or set it to zero to disable them.
+
+### Panel address and TLS
+
+The default `UVICORN_HOST="0.0.0.0"` is unchanged and accepts connections from any network, without encryption unless `UVICORN_SSL_CERTFILE` and `UVICORN_SSL_KEYFILE` are set. The panel log warns about this at startup. With a TLS reverse proxy on the same host, set `UVICORN_HOST="127.0.0.1"` in `.env` and restart. First check that the panel and the subscription links open through the proxy, because direct access to the port ends.
 
 ## Installed files and passwords
 

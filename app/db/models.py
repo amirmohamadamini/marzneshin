@@ -289,7 +289,7 @@ class User(Base):
     def expired(cls):  # pylint: disable=no-self-argument
         return and_(
             cls.expire_strategy == "fixed_date",
-            cls.expire_date.is_(None) | (cls.expire_date < func.now()),
+            cls.expire_date.is_(None) | (cls.expire_date < datetime.utcnow()),
         )
 
     @hybrid_property

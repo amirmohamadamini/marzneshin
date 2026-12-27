@@ -67,7 +67,9 @@ subscription_handlers: dict[str, Type[BaseConfig]] = {
 
 
 def generate_subscription_template(
-    db_user, subscription_settings: SubscriptionSettings
+    db_user,
+    subscription_settings: SubscriptionSettings,
+    include_hosts: bool = True,
 ):
     links = generate_subscription(
         user=db_user,
@@ -76,6 +78,7 @@ def generate_subscription_template(
         and subscription_settings.placeholder_if_disabled,
         placeholder_remark=subscription_settings.placeholder_remark,
         shuffle=subscription_settings.shuffle_configs,
+        include_hosts=include_hosts,
     ).split()
     return render_template(
         SUBSCRIPTION_PAGE_TEMPLATE,
@@ -94,6 +97,7 @@ def generate_subscription(
     host_draft: dict | None = None,
     rule_template_id: int | None = None,
     flat_xray: bool = False,
+    include_hosts: bool = True,
 ) -> str:
     """Build a subscription body.
 
@@ -107,6 +111,8 @@ def generate_subscription(
     passed for real subscription requests. A draft with a ``template_id``
     stands in for that template when the rule picks it, else a draft stands
     in for the panel default.
+
+    Subscription links turn ``include_hosts`` off for users without access.
     """
     extra_data = UserResponse.model_validate(user).model_dump(
         exclude={"subscription_url", "services", "inbounds"}
@@ -152,6 +158,8 @@ def generate_subscription(
                 80,
             )
             configs = [placeholder_config]
+        elif not include_hosts:
+            configs = []
         else:
             configs = generate_user_configs(
                 user.key,

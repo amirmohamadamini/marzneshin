@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -1088,4 +1089,91 @@ def test_flat_rule_migration(tmp_path):
     store(edited)
     command.upgrade(config, "5d2a8c6e9f13")
     assert rules() == edited
+    engine.dispose()
+
+
+# ------------------------------------------------- links of blocked users
+
+
+def shows_hosts(body):
+    """Whether a host address is in the text, also in encoded links."""
+    texts = [body]
+    if "://" not in body[:200] and re.fullmatch(r"[\w+/=\s]+", body):
+        texts.append(base64.b64decode(body).decode())
+    for part in re.findall(r"vmess://([\w+/=]+)", "\n".join(texts)):
+        texts.append(base64.b64decode(part).decode())
+    found = re.findall(r"(?:one|two)\.example\.com", "\n".join(texts))
+    return bool(found)
+
+
+@pytest.mark.parametrize(
+    "client", ["links", "v2ray", "xray", "sing-box", "clash", "clash-meta", ""]
+)
+@pytest.mark.parametrize("placeholder", [True, False])
+def test_link_of_an_inactive_user_shows_no_hosts(
+    use_engine, parity_settings, live, call, client, placeholder
+):
+    path = f"/sub/alice/{KEY}"
+    # Without a client the link returns the HTML page.
+    request = (f"{path}/{client}",) if client else (path, "", "text/html")
+    with Session(use_engine) as db:
+        row = db.query(Settings).first()
+        row.subscription = {
+            **row.subscription,
+            "placeholder_if_disabled": placeholder,
+        }
+        db.commit()
+    assert shows_hosts(live(*request)[2])
+    with Session(use_engine) as db:
+        db.query(User).filter_by(username="alice").one().enabled = False
+        db.commit()
+    try:
+        status, _, body = live(*request)
+        assert status == 200 and not shows_hosts(body)
+        with Session(use_engine) as db:
+            alice = db.query(User).filter_by(username="alice").one()
+            # The panel and the CLI can still show what the user would get.
+            assert shows_hosts(share.generate_subscription(alice, "links"))
+    finally:
+        with Session(use_engine) as db:
+            db.query(User).filter_by(username="alice").one().enabled = True
+            db.commit()
+
+
+def test_long_user_agent_is_cut_to_the_column(use_engine, live):
+    status, *_ = live(f"/sub/alice/{KEY}", "x" * 5000)
+    assert status == 200
+    with Session(use_engine) as db:
+        alice = db.query(User).filter_by(username="alice").one()
+        assert alice.sub_last_user_agent == "x" * 512
+
+
+def test_default_xray_config_listens_on_this_device_only(use_engine):
+    db, alice = user(use_engine)
+    config = json.loads(share.generate_subscription(alice, "xray"))
+    db.close()
+    configs = config if isinstance(config, list) else [config]
+    for item in configs:
+        assert item["inbounds"]
+        assert {i["listen"] for i in item["inbounds"]} == {"127.0.0.1"}
+
+
+@pytest.mark.parametrize(
+    "stored,expected",
+    [("t.me/support", ""), ("t.me/mine", "t.me/mine"), ("", "")],
+)
+def test_seeded_support_link_is_cleared(stored, expected):
+    engine = create_engine("sqlite://")
+    config = alembic_config(engine)
+    command.upgrade(config, "8e4b7d1c3a52")
+    with Session(engine) as db:
+        row = db.query(Settings).one()
+        assert row.subscription["support_link"] == "t.me/support"
+        before = {**row.subscription, "support_link": stored}
+        row.subscription = before
+        db.commit()
+    command.upgrade(config, "c71f0a9d5e28")
+    with Session(engine) as db:
+        after = db.query(Settings).one().subscription
+    assert after == {**before, "support_link": expected}
     engine.dispose()

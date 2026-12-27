@@ -41,6 +41,13 @@
 - Admin login also answers 429 after 100 failed attempts from one client for any usernames, and blocked usernames stay blocked for the full five minutes. Private addresses and Unix sockets are exempt from this second limit.
 - Requests over 8 MiB, and login requests over 64 KiB, get 413 while they arrive.
 - Requests of an admin whose account was just deleted get 401. See [admins, users and nodes](docs/migration.md#access-rules-for-admins-and-nodes) for all changes to access rules.
+- Subscription links of disabled, expired or limited users no longer contain hosts when **Placeholder if disabled** is off. The dashboard preview and the CLI export still show them.
+- The bundled Xray subscription template opens its local SOCKS and HTTP ports on the user's own device only.
+- The panel logs a warning when it listens on the network without TLS. See [panel address and TLS](docs/migration.md#panel-address-and-tls).
+- `/openapi.json` is served only with `DOCS=true`. Subscription keys are masked in the web server logs.
+- Webhooks no longer follow redirects, so enter the final address. Telegram messages are sent again once after the delay Telegram asks for, and send errors no longer show the bot token or proxy password.
+- The expiry filter works in UTC whatever the time zone of the database server is.
+- New panels start without a support link. Revision `c71f0a9d5e28` also clears it on panels that still have the original `t.me/support`.
 - Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
 - Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
 - Removed the last WireGuard credential code and the PyNaCl dependency.

@@ -112,10 +112,9 @@ def resolve_client(
 def subscription_headers(
     user: UserResponse, settings: SubscriptionSettings, page_url: str
 ) -> dict[str, str]:
-    return {
+    headers = {
         "content-disposition": f'attachment; filename="{user.username}"',
         "profile-web-page-url": page_url,
-        "support-url": settings.support_link,
         "profile-title": encode_title(settings.profile_title),
         "profile-update-interval": str(settings.update_interval),
         "subscription-userinfo": "; ".join(
@@ -123,6 +122,9 @@ def subscription_headers(
             for key, val in get_subscription_user_info(user).items()
         ),
     }
+    if settings.support_link:
+        headers["support-url"] = settings.support_link
+    return headers
 
 
 def get_subscription_user_info(user: UserResponse) -> dict:
@@ -164,7 +166,11 @@ def user_subscription(
     )
     if client == "template":
         return HTMLResponse(
-            generate_subscription_template(db_user, subscription_settings)
+            generate_subscription_template(
+                db_user,
+                subscription_settings,
+                include_hosts=user.is_active,
+            )
         )
     if client == "block":
         raise HTTPException(404)
@@ -172,7 +178,12 @@ def user_subscription(
         return None
 
     conf = render_subscription(
-        db_user, user, subscription_settings, client, rule
+        db_user,
+        user,
+        subscription_settings,
+        client,
+        rule,
+        include_hosts=user.is_active,
     )
     return Response(
         content=conf,
@@ -228,7 +239,11 @@ def user_subscription_with_client_type(
     client = "base64-links" if client_type == "v2ray" else client_type
     return Response(
         content=render_subscription(
-            db_user, user, subscription_settings, client
+            db_user,
+            user,
+            subscription_settings,
+            client,
+            include_hosts=user.is_active,
         ),
         media_type=config_mimetype[client],
         headers=subscription_headers(

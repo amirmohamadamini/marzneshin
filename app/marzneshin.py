@@ -35,6 +35,7 @@ from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
 from app.models.admin import InvalidAdmin
 from app.models.user import InvalidExpiry
+from app.utils.system import is_loopback
 from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
 from . import __version__, marznode
@@ -70,6 +71,7 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs" if DOCS else None,
     redoc_url="/redoc" if DOCS else None,
+    openapi_url="/openapi.json" if DOCS else None,
 )
 
 app.webhooks.include_router(webhooks_router)
@@ -167,9 +169,9 @@ def validation_exception_handler(
 
 
 class HideTokens(logging.Filter):
-    """Mask JWTs that a client sent in a URL, as the node log socket does."""
+    """Mask JWTs and subscription keys that a client sent in a URL."""
 
-    TOKEN = re.compile(r"(token=)[^&\s\"']+")
+    TOKEN = re.compile(r"(token=|/sub/[^/\s?\"']+/)[^/?&\s\"']+")
 
     def filter(self, record: logging.LogRecord) -> bool:
         # The access log formatter needs the arguments, so keep their number.
@@ -196,6 +198,13 @@ def warn_about_settings():
         logger.warning(
             "The database still uses the default password of old installers. "
             "Change it as described in docs/migration.md, Database passwords."
+        )
+    if not (UVICORN_UDS or UVICORN_SSL_CERTFILE or is_loopback(UVICORN_HOST)):
+        logger.warning(
+            "The panel listens on %s without TLS, so logins can be read on "
+            "the network. Set UVICORN_HOST to 127.0.0.1 behind a TLS reverse "
+            "proxy, or set UVICORN_SSL_CERTFILE and UVICORN_SSL_KEYFILE.",
+            UVICORN_HOST,
         )
 
 
