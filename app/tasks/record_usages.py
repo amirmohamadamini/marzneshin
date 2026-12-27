@@ -205,7 +205,7 @@ async def drain_pending_usage() -> set[int]:
         db.expunge_all()
     blocked = set()
     for batch in pending:
-        if not await _save_usage([batch], batch.recorded_at, recover=True):
+        if not await _recover(batch, batch.recorded_at):
             logger.error(
                 "Cannot apply pending traffic for node %s", batch.node_id
             )
@@ -228,7 +228,7 @@ async def record_user_usages():
     batches = [item for item in results if isinstance(item, PendingUsage)]
     if batches and not await _save_usage(batches, now):
         for batch in batches:
-            if not await _save_usage([batch], now, recover=True):
+            if not await _recover(batch, now):
                 logger.error("Traffic pending for node %s", batch.node_id)
 
     # Propagate staging errors only after accounting for the healthy replies.
@@ -355,6 +355,19 @@ def _write_usage(db, batches, now, recover):
         stmt, [{"uid": uid, "value": value} for uid, value in totals.items()]
     )
     return notifications
+
+
+async def _recover(batch, now) -> bool:
+    """Apply one saved sample. A failure concerns only its node."""
+    try:
+        return await _save_usage([batch], now, recover=True)
+    except Exception as exc:
+        logger.error(
+            "Traffic write failed for node %s (%s)",
+            batch.node_id,
+            type(exc).__name__,
+        )
+        return False
 
 
 async def _save_usage(batches, now, recover=False):

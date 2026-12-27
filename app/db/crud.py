@@ -60,6 +60,8 @@ from app.models.user import (
     UserExpireStrategy,
     UserNodeUsageSeries,
     UserUsageSeriesResponse,
+    InvalidExpiry,
+    expiry_error,
 )
 
 USER_ONLINE_WINDOW = timedelta(seconds=30)
@@ -844,6 +846,13 @@ def update_user(
 
     if modify.usage_duration is not None:
         dbuser.usage_duration = modify.usage_duration
+
+    # A partial edit can be valid alone but not together with stored values.
+    error = expiry_error(
+        dbuser.expire_strategy, dbuser.expire_date, dbuser.usage_duration
+    )
+    if error:
+        raise InvalidExpiry(error)
 
     if modify.service_ids is not None:
         if allowed_services is not None:

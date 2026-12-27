@@ -23,6 +23,8 @@ from app.db.models import (
     User,
 )
 from app.dependencies import get_db
+from app.models.user import InvalidExpiry
+from app.marzneshin import invalid_expiry
 from app.routes import api_router
 from app.utils import auth
 
@@ -101,6 +103,7 @@ def api(engine):
             yield db
 
     app.dependency_overrides[get_db] = session
+    app.add_exception_handler(InvalidExpiry, invalid_expiry)
     return app
 
 
@@ -458,3 +461,51 @@ def test_usage_range_limit_is_400_days(call):
 )
 def test_removed_endpoints(call, method, path):
     assert call("root", path, method)[0] in (404, 405)
+
+
+def test_partial_edit_must_leave_a_valid_expiry(call, engine):
+    values = {
+        "expire_strategy": "start_on_first_use",
+        "usage_duration": 3600,
+        "expire_date": None,
+    }
+    with Session(engine) as db:
+        db.add(User(id=60, username="partial", key="6060", **values))
+        db.add(User(id=61, username="undated", key="6161"))
+        db.commit()
+        db.get(User, 61).expire_strategy = "fixed_date"
+        db.get(User, 60).usage_duration = None
+        db.commit()
+    # Neither edit names the strategy, so only the stored user shows the gap.
+    for name in ("partial", "undated"):
+        status, body = call(
+            "root",
+            f"users/{name}",
+            "PUT",
+            {"username": name, "note": "changed"},
+        )
+        assert status == 422 and "expire_strategy" in body["detail"]
+    with Session(engine) as db:
+        assert db.get(User, 60).note is db.get(User, 61).note is None
+    # The list and a repair still work.
+    status, body = call("root", "users")
+    assert status == 200
+    assert {"partial", "undated"} <= {u["username"] for u in body["items"]}
+    status, body = call(
+        "root",
+        "users/partial",
+        "PUT",
+        {"username": "partial", "usage_duration": 60},
+    )
+    assert status == 200 and body["usage_duration"] == 60
+    status, _ = call(
+        "root",
+        "users/partial",
+        "PUT",
+        {"username": "partial", "usage_duration": 0},
+    )
+    assert status == 422
+    with Session(engine) as db:
+        for user_id in (60, 61):
+            db.delete(db.get(User, user_id))
+        db.commit()

@@ -30,6 +30,7 @@ from app.config.env import (
 from app.dashboard import DashboardFiles
 from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
+from app.models.user import InvalidExpiry
 from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
 from . import __version__, marznode
@@ -127,6 +128,14 @@ scheduler.add_job(
 @app.exception_handler(QuotaError)
 async def quota_error(request: Request, exc: QuotaError):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(InvalidExpiry)
+async def invalid_expiry(request: Request, exc: InvalidExpiry):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": {"expire_strategy": str(exc)}},
+    )
 
 
 @app.exception_handler(RequestValidationError)

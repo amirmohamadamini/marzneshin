@@ -6,7 +6,14 @@ import pytest
 from pydantic import ValidationError
 
 from app.config.env import AuthAlgorithm
-from app.models.user import UserCreate, UserModify, UserResponse
+from app.models.user import (
+    MAX_DATA_LIMIT,
+    MAX_USAGE_DURATION,
+    User,
+    UserCreate,
+    UserModify,
+    UserResponse,
+)
 from app.utils import keygen, share
 
 HEX = "0123456789abcdefABCDEF0123456789"
@@ -103,3 +110,46 @@ def test_date_outside_the_utc_range_is_a_validation_error():
             expire_strategy="fixed_date",
             expire_date="0001-01-01T00:00:00+03:30",
         )
+
+
+def test_request_limits():
+    on_hold = {"expire_strategy": "start_on_first_use"}
+    for value in (1, MAX_USAGE_DURATION):
+        assert create(**on_hold, usage_duration=value).usage_duration == value
+    for value in (0, -1, MAX_USAGE_DURATION + 1):
+        with pytest.raises(ValidationError):
+            create(**on_hold, usage_duration=value)
+        with pytest.raises(ValidationError):
+            UserModify(username="alice", usage_duration=value)
+    assert create(data_limit=0).data_limit == 0
+    assert create(data_limit=MAX_DATA_LIMIT).data_limit == MAX_DATA_LIMIT
+    for value in (-1, MAX_DATA_LIMIT + 1):
+        with pytest.raises(ValidationError):
+            create(data_limit=value)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"expire_strategy": "start_on_first_use"},
+        {"expire_strategy": "fixed_date"},
+    ],
+)
+def test_expiry_needs_its_value(values):
+    for model in (UserCreate, UserModify):
+        with pytest.raises(ValidationError):
+            model(username="alice", **values)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"expire_strategy": "start_on_first_use", "usage_duration": None},
+        {"expire_strategy": "start_on_first_use", "usage_duration": -5},
+        {"expire_strategy": "start_on_first_use", "usage_duration": 2**62},
+        {"expire_strategy": "fixed_date", "expire_date": None},
+        {"expire_strategy": "never", "data_limit": 2**62},
+    ],
+)
+def test_stored_users_load_with_any_expiry_and_limit(values):
+    assert User(username="alice", **values).username == "alice"

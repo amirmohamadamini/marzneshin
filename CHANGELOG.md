@@ -19,6 +19,8 @@
 - Expiry warnings are neither skipped nor repeated when the check runs late or early, and notifications carry the time they were created. Remaining days in Telegram messages are counted in UTC.
 - Regular admins get 403 instead of an error for users without an owner. A user's services no longer show services or users the admin cannot access.
 - Admin tokens in URLs are masked in the web server logs.
+- Background jobs process every user separately. A user that cannot be processed is logged by id and no longer stops expiry, quota, reset, notification or traffic jobs for others. A notification that fails no longer affects traffic accounting.
+- New and changed users accept a `usage_duration` from 1 second to 100 years and a `data_limit` up to 2^50 bytes (1 PiB). `0` still means unlimited. An edit that would leave a user without a valid expiry gets 422 and changes nothing. Stored users outside these limits still load and can be corrected. See [user limits](docs/migration.md#user-limits).
 - Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
 - Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
 - Removed the last WireGuard credential code and the PyNaCl dependency.

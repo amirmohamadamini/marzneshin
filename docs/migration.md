@@ -152,6 +152,12 @@ A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visi
 
 Passwords set in the dashboard, the API or the CLI need at least 8 characters, including `SUDO_PASSWORD` for `admin import-from-env`. Shorter passwords that already exist keep working until they are changed.
 
+### User limits
+
+New and changed users accept a `usage_duration` from 1 to 3,153,600,000 seconds (100 years) and a `data_limit` from 0 to 1,125,899,906,842,624 bytes (1 PiB, with 0 for unlimited). Requests outside these limits get 422, as does an edit that would leave a user without a valid expiry. Check integrations that send `usage_duration: 0` or very large values. Leave out `usage_duration` for users that never expire.
+
+Stored users are not changed. A stored value outside these limits keeps working and must be corrected the next time that field is sent. A user with a fixed expiry but no date counts as expired. A user that starts on first use without a duration expires on first use.
+
 ## Node connections and rollback
 
 The TLS option requires no node upgrade. Leave `NODE_TLS_CA_FILE` unset to retain the previous behavior. The panel then does not verify the identity of a `grpclib` server. This setting does not affect plaintext `grpcio`.

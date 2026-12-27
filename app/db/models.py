@@ -278,13 +278,18 @@ class User(Base):
     @hybrid_property
     def expired(self):
         if self.expire_strategy == "fixed_date":
-            return self.expire_date < datetime.utcnow()
+            # Without a date there is nothing to grant access until.
+            return (
+                self.expire_date is None
+                or self.expire_date < datetime.utcnow()
+            )
         return False
 
     @expired.expression
     def expired(cls):  # pylint: disable=no-self-argument
         return and_(
-            cls.expire_strategy == "fixed_date", cls.expire_date < func.now()
+            cls.expire_strategy == "fixed_date",
+            cls.expire_date.is_(None) | (cls.expire_date < func.now()),
         )
 
     @hybrid_property

@@ -3,7 +3,7 @@ import json
 import random
 import secrets
 from collections import defaultdict
-from datetime import datetime as dt, timedelta
+from datetime import datetime as dt
 from typing import Literal, Union, List, Type
 from uuid import UUID
 
@@ -214,7 +214,7 @@ def setup_format_variables(extra_data: dict) -> dict:
             days_left, time_left, expire_date, jalali_expire_date = "∞" * 4
     else:
         if usage_duration is not None and usage_duration >= 0:
-            days_left = timedelta(seconds=usage_duration).days
+            days_left = usage_duration // 86400
             time_left = format_time_left(usage_duration)
             expire_date = "-"
             jalali_expire_date = "-"

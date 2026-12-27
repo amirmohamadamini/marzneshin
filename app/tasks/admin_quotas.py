@@ -11,6 +11,7 @@ from app.db import GetDB, quotas
 from app.db.models import Admin, AdminQuota, User
 from app.models.notification import AdminQuotaWarning
 from app.notification import get_notification_manager
+from app.tasks.isolation import isolated
 
 
 def reconcile_users(db, admin_id=None):
@@ -31,11 +32,19 @@ def reconcile_users(db, admin_id=None):
             | User.admin_id.in_(select(AdminQuota.admin_id))
         )
     users = db.scalars(query).unique().all()
-    for user in users:
-        user.activated = user.is_active
-        marznode.operations.update_user(user, remove=not user.activated)
-    if users:
-        db.commit()
+    # A rollback expires loaded rows, so take the ids first. A commit must not:
+    # reloading every user after each commit takes minutes for a large admin.
+    expire_on_commit, db.expire_on_commit = db.expire_on_commit, False
+    try:
+        for user_id, user in [(user.id, user) for user in users]:
+            with isolated(db, "Access review", user_id):
+                user.activated = user.is_active
+                marznode.operations.update_user(
+                    user, remove=not user.activated
+                )
+                db.commit()
+    finally:
+        db.expire_on_commit = expire_on_commit
 
 
 async def review_admin_quotas():
@@ -62,23 +71,27 @@ async def review_admin_quotas():
         )
         summaries = quotas.summaries(db, accounts)
         warnings = []
-        for account in accounts:
-            quota = account.quota
-            charged = (
-                quota.used_traffic + summaries[account.id]["reserved_traffic"]
-            )
-            percent = charged * 100 // quota.traffic_limit
-            reached = percent >= quota.warning_percent
-            if reached and not quota.last_notified:
-                warnings.append(
-                    AdminQuotaWarning(
+        for admin_id, account in [(admin.id, admin) for admin in accounts]:
+            with isolated(db, "Quota warning", admin_id):
+                quota = account.quota
+                charged = (
+                    quota.used_traffic
+                    + summaries[admin_id]["reserved_traffic"]
+                )
+                percent = charged * 100 // quota.traffic_limit
+                reached = percent >= quota.warning_percent
+                warning = None
+                if reached and not quota.last_notified:
+                    warning = AdminQuotaWarning(
                         username=account.username,
                         percent=percent,
                         created_at=datetime.now(timezone.utc).timestamp(),
                     )
-                )
-            quota.last_notified = reached
-        db.commit()
+                if quota.last_notified != reached:
+                    quota.last_notified = reached
+                    db.commit()
+                if warning:
+                    warnings.append(warning)
 
     for warning in warnings:
         asyncio.create_task(manager.send_notification(warning))
