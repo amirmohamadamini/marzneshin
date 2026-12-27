@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { fetch, queryClient } from "@marzneshin/common/utils";
 import { toast } from "sonner";
 import i18n from "@marzneshin/features/i18n";
+import { errorDetail } from "@marzneshin/modules/nodes/api/error-detail";
 import {
     AdminsQueryFetchKey,
     AdminMutationType,
@@ -18,7 +19,7 @@ const handleError = (error: Error, value: AdminMutationType) => {
     toast.error(
         i18n.t('events.update.error', { name: value.username }),
         {
-            description: error.message
+            description: errorDetail(error)
         })
 }
 

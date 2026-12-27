@@ -8,6 +8,7 @@ export const UserSchema = z.object({
     data_limit: z
         .union([z.string().transform((str) => Number(str)), z.number()])
         .refine((val) => val >= 0, { message: "The minimum number is 0" })
+        .refine((val) => val * DATA_LIMIT_METRIC <= 2 ** 50, { message: "The maximum number is 1048576" })
         .transform((val) => Math.round(val * DATA_LIMIT_METRIC))
         .nullable()
         .optional(),
@@ -18,7 +19,9 @@ export const UserSchema = z.object({
         .nullable()
         .optional(),
     expire_strategy: z.enum(["never", "fixed_date", "start_on_first_use"]),
-    usage_duration: z.number().max(9999 * 365 * 24 * 60 * 60, { message: "usage_duration must be less than 3649635" })
+    usage_duration: z.number()
+        .min(1, { message: "The duration must be more than 0" })
+        .max(100 * 365 * 24 * 60 * 60, { message: "The maximum is 36500 days" })
         .nullable().optional(),
     activation_deadline: z.string().or(z.date()).nullable().optional(),
     expire_date: z.string().or(z.date()).nullable().optional(),

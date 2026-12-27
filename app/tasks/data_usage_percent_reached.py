@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from itertools import batched
 
 from sqlalchemy import case
@@ -9,6 +10,8 @@ from app.db.models import User
 from app.models.notification import UserNotification
 from app.models.user import UserResponse
 from app.notification import get_notification_manager, notify
+
+logger = logging.getLogger(__name__)
 
 # Each user adds three bind parameters. Leave room below SQLite's 999 limit.
 _USAGE_CHECK_BATCH_SIZE = 300
@@ -56,8 +59,16 @@ def usage_notifications(
             )
 
             for user in exceeding_users:
-                user.used_traffic += increases[user.id]
-                notifications.append(UserResponse.model_validate(user))
+                # The traffic itself must be recorded in any case.
+                try:
+                    user.used_traffic += increases[user.id]
+                    notifications.append(UserResponse.model_validate(user))
+                except Exception as exc:
+                    logger.error(
+                        "Usage notification failed for user %s (%s)",
+                        user.id,
+                        type(exc).__name__,
+                    )
 
     db.expunge_all()
     return notifications

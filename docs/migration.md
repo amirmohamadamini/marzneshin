@@ -104,6 +104,10 @@ Set `SQLALCHEMY_DATABASE_URL` explicitly to the existing database in the Compose
 
 ### Database revisions
 
+Revision `c71f0a9d5e28` clears the subscription support link if it is still the original `t.me/support`, which does not belong to your panel. Links you set yourself stay. A downgrade does not bring the old value back.
+
+Revision `8e4b7d1c3a52` adds two columns for [node certificates](#node-certificates). Startup runs the upgrade. To roll back, stop the panel and run `alembic downgrade 5d2a8c6e9f13` with the new image before starting the older one. This forgets the stored certificates.
+
 Revision `162f0baf374f` adds an optional `proxy_url` to each node. Existing nodes get no proxy and keep connecting directly. Startup runs the upgrade. To roll back, stop the panel and run `alembic downgrade 61b7ca2de5f4` with the new image before starting the older one. This removes every saved node proxy.
 
 Revision `61b7ca2de5f4` adds manual cleanup. Back up the database before upgrading. No scheduled deletion runs. Existing users start unprotected and their earlier disable and traffic-limit dates remain unknown. Duration filters skip unknown dates. Fixed expiration dates remain usable. The legacy bulk expiration endpoint now skips protected accounts, automatic-reset accounts and users paused by admin quotas. Review protected users before using the admin-wide filter, which includes active accounts and accounts with unknown dates.
@@ -124,6 +128,82 @@ Stop if either command fails. Downgrade refuses to drop a table with pending sam
 
 Optional slow-query warnings are disabled by default. To enable them, set `SQLALCHEMY_SLOW_QUERY_MS=250` and restart. Remove the setting or set it to zero to disable them.
 
+### Panel address and TLS
+
+The default `UVICORN_HOST="0.0.0.0"` is unchanged and accepts connections from any network, without encryption unless `UVICORN_SSL_CERTFILE` and `UVICORN_SSL_KEYFILE` are set. The panel log warns about this at startup. With a TLS reverse proxy on the same host, set `UVICORN_HOST="127.0.0.1"` in `.env` and restart. First check that the panel and the subscription links open through the proxy, because direct access to the port ends.
+
+## Installed files and passwords
+
+The installer takes its Compose files, `.env.example` and the sample Xray config from this repository. New directories are readable by root only. `docker-compose.yml` and `.env` have mode 600, and a new SQLite database can only be read by the user that runs the panel. Docker Compose needs `sudo` to read these files.
+
+`sudo marzneshin update` finds the publishing repository by its permanent GitHub number, saved in `/etc/opt/marzneshin/repository_id`, so renaming the repository does not break updates. It stops if the saved name belongs to another repository, and shows the current name of the publisher to use instead. If you installed from your own fork before this file existed, confirm it once with `sudo MARZNESHIN_REPO=owner/repository marzneshin update`.
+
+An update still runs the old command and installs the new one at the end. Run `sudo marzneshin update` a second time after updating to v0.8.3. Only then does it warn about an old default database password and remove access for other users from existing SQLite files, if the panel runs as root. It does not change directories, certificates or the files of a [non-root panel](#optional-non-root-panel). To tighten older files by hand, run the following. Skip the data directory if a reverse proxy reads a socket or certificates there as another user.
+
+```sh
+sudo chmod 600 /etc/opt/marzneshin/.env /etc/opt/marzneshin/docker-compose.yml
+sudo chmod 700 /etc/opt/marzneshin /var/lib/marzneshin /var/lib/marznode
+```
+
+### Database passwords
+
+New MySQL and MariaDB installations get two random passwords in `/etc/opt/marzneshin/.env`. The panel uses its own account with `DB_PASSWORD`. `DB_ROOT_PASSWORD` is for administration. They take effect only when the database is created. Changing `.env` later does not change them inside the database.
+
+Older installers used the same published root password on every server. `marzneshin update` and the panel log warn about it. Change it as soon as possible with these steps, as root in Bash. They cause a short outage. For custom deployments, adjust the project name and the files.
+
+```bash
+cd /etc/opt/marzneshin
+umask 077
+client=$(docker compose -p marzneshin exec -T db sh -c 'command -v mariadb || command -v mysql')
+dump=$(docker compose -p marzneshin exec -T db sh -c 'command -v mariadb-dump || command -v mysqldump')
+
+# 1. Back up the database and the settings.
+backup=$(mktemp -d /var/backups/marzneshin-password.XXXXXX)
+cp -p docker-compose.yml .env "$backup"
+docker compose -p marzneshin stop marzneshin
+docker compose -p marzneshin exec -T db "$dump" -uroot -p12341234 --single-transaction --routines --events marzneshin > "$backup/database.sql"
+tail -n 1 "$backup/database.sql"   # must say: Dump completed
+
+# 2. Save a new password in .env and set it inside the database.
+password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+printf '\nDB_ROOT_PASSWORD=%s\n' "$password" >> .env
+chmod 600 .env docker-compose.yml
+printf "ALTER USER IF EXISTS 'root'@'%%' IDENTIFIED BY '%s';\nALTER USER IF EXISTS 'root'@'localhost' IDENTIFIED BY '%s';\n" "$password" "$password" |
+  docker compose -p marzneshin exec -T db "$client" -uroot -p12341234
+
+# 3. Read the password from .env in the connection URL and the database service.
+sed -i -E 's/:12341234@/:${DB_ROOT_PASSWORD}@/; s/(ROOT_PASSWORD:) *["'\'']?12341234["'\'']?$/\1 "${DB_ROOT_PASSWORD}"/' docker-compose.yml
+grep -n 12341234 docker-compose.yml   # must print nothing; edit a custom healthcheck by hand
+docker compose -p marzneshin up -d
+
+# 4. Verify after about 30 seconds: "Access denied" for the old password.
+docker compose -p marzneshin exec -T db "$client" -h 127.0.0.1 -uroot -p12341234 -e 'SELECT 1'
+```
+
+The `ALTER USER` statements cover the root accounts that the official images create. List others with `SELECT user, host FROM mysql.user`. Then check that you can log in and that traffic counters move. Older panel images work with the new password too. To return to the old settings, restore the password in the database first and then the two saved files. Keep the backup private and delete it when it is no longer needed. If untrusted people could use this server or its VPN before the change, also set new admin passwords and review the list of admins.
+
+### Private destinations in Xray
+
+The sample Xray config sends connections to private addresses to `block`. With `"domainStrategy": "AsIs"`, as in older samples, Xray compares such rules only with destinations given as an address, not with names. The current [sample](../deploy/xray_config.json) uses `IPOnDemand` and blocks `localhost` names. Your own config is never overwritten, so change it in the dashboard or in `/var/lib/marznode/xray_config.json`:
+
+1. Set `routing.domainStrategy` to `"IPOnDemand"`. Xray then resolves a name when it reaches a rule with an `ip` condition.
+2. Keep the rule for `geoip:private` before any rule that sends traffic out.
+3. Add a rule for `"domain": ["domain:localhost", "domain:localdomain"]` with `"outboundTag": "block"`.
+
+Do the same on every node. This is one layer of protection, because a name can resolve differently when Xray connects. Keep strong passwords on local services as well. Xray 25.2.21, the version in the current node image, needs these rules. Newer Xray versions also block private addresses in the `freedom` outbound by default.
+
+### Mutual TLS for the local node
+
+By default the panel reaches the node on the same host over a plain connection on `127.0.0.1:53042`, which any local program can use too. As an option, let both sides prove who they are with certificates:
+
+```sh
+sudo marzneshin node-tls
+```
+
+The command saves the panel certificate as `/var/lib/marznode/client.pem`, turns on TLS for the `marznode` service in `docker-compose.yml`, switches the local node in the panel to the `grpclib` connection and restarts both. VPN connections of this node drop for a moment. It needs the standard installation and a panel version with `marzneshin cli node`. If it stops halfway, fix the reported problem and run it again. If you use `NODE_TLS_CA_FILE`, the generated node certificate must be trusted by that file too.
+
+To go back, restore `docker-compose.yml.before-node-tls` as `docker-compose.yml`, set the connection of the node to `grpcio` in the dashboard and run `sudo marzneshin restart`.
+
 ## Subscription templates in the panel
 
 Revision `3c9e1f7a2b64` adds the `subscription_templates` table and three nullable host columns: `xray_template_id`, `sing_box_override` and `clash_override`. Existing installs behave as before until an admin saves a template. The `*_SUBSCRIPTION_TEMPLATE` files in `.env` still apply when no panel default exists for a format. A panel default takes priority over them once set.
@@ -142,15 +222,35 @@ The direct bcrypt implementation accepts existing panel hashes without rewriting
 
 ### Login limit and password length
 
-After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. The count is kept in memory, so restarting the panel also clears it.
+After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. After 100 failed logins within five minutes for any usernames, a client gets 429 for all of them. This second limit does not apply to private, carrier-grade NAT (`100.64.0.0/10`) and loopback addresses or a Unix socket, because all visitors behind a reverse proxy can share one. The count is kept in memory, so restarting the panel also clears it.
 
 The panel reads the client address from `X-Forwarded-For` only when the reverse proxy connects from `127.0.0.1`. For a proxy on another address, set the `FORWARDED_ALLOW_IPS` environment variable of the panel to the exact address the proxy connects from, such as `172.18.0.2`. Separate several proxies with commas. Address ranges are not supported. Without this setting all visitors share the proxy's address, and one of them can block logins for an admin's username.
 
+Behind a CDN, all visitors have the CDN's address, so one of them can block logins for everybody. Let the reverse proxy restore the real client address first. In nginx, add one `set_real_ip_from` line for each address range that the CDN publishes, and set `real_ip_header` to the header the CDN sends, such as `CF-Connecting-IP` for Cloudflare. Do not accept that header from any other address.
+
 Never set `FORWARDED_ALLOW_IPS` to `*`. The panel then trusts the first `X-Forwarded-For` value, which a visitor can fake to avoid the login limit. With an exact address it uses the last value that is not a trusted proxy. The proxy must add the visitor's address to the header or overwrite it.
 
-A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visitors share one login limit. To tell them apart, let the panel listen on `127.0.0.1` and connect the proxy to that port instead.
+A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visitors share one login limit per username. To tell them apart, let the panel listen on `127.0.0.1` and connect the proxy to that port instead.
+
+Admin sessions belong to the stored password they were created with. They end when the password is changed or the account is deleted and created again. Tokens from versions before v0.8.3 are refused, so every admin logs in once after the update and API integrations need a new token. Going back to an older version needs no further login, because it accepts the new tokens.
 
 Passwords set in the dashboard, the API or the CLI need at least 8 characters, including `SUDO_PASSWORD` for `admin import-from-env`. Shorter passwords that already exist keep working until they are changed.
+
+### User limits
+
+New and changed users accept a `usage_duration` from 1 to 3,153,600,000 seconds (100 years) and a `data_limit` from 0 to 1,125,899,906,842,624 bytes (1 PiB, with 0 for unlimited). Requests outside these limits get 422, as does an edit that would leave a user without a valid expiry. Check integrations that send `usage_duration: 0` or very large values. Leave out `usage_duration` for users that never expire.
+
+Stored users are not changed. A stored value outside these limits keeps working and must be corrected the next time that field is sent. A user with a fixed expiry but no date counts as expired. A user that starts on first use without a duration expires on first use.
+
+### Access rules for admins and nodes
+
+Check integrations and resellers for these changes:
+
+- Admins without **Modify users access** can only view their users. Creating users now gets 403 too.
+- `DELETE /api/admins/{username}` and `marzneshin cli admin delete` refuse an admin who still owns users. Transfer each user with `PUT /api/users/{username}/set-owner?admin_username=...` or remove them. Removed users do not count.
+- Taking a service away from an admin does not change existing users at once. A user loses the service the next time that admin edits the user.
+- `is_sudo` together with `"enabled": false` gets 422 on creation, edit and promotion. The switch never blocked sudo accounts. A sudo account stored as disabled can still log in. To end its access, remove its sudo role in the CLI and then disable it, or delete it.
+- Disabling or deleting a node sends it an empty user list first. The same goes for the old server when a node gets another address or port. If that fails within five seconds, the node's message or the reply to `DELETE /api/nodes/{id}` names the server, and its users can stay connected until Marznode is stopped there. If the new address leads to the same server, its users disconnect until the panel has connected again. Restarting the panel or changing only the name, proxy or usage coefficient of a node keeps its users connected.
 
 ## Node connections and rollback
 
@@ -158,9 +258,25 @@ The TLS option requires no node upgrade. Leave `NODE_TLS_CA_FILE` unset to retai
 
 To enable verification, first provision **every** `grpclib` node with a server certificate whose subject alternative name matches its configured DNS name or IP address. Marzgo v0.1.2's autogenerated certificate lacks this field. Mount a PEM bundle of trusted issuers read-only inside the panel, set `NODE_TLS_CA_FILE` to its path and restart the panel. Keep the existing panel client certificate. Check connectivity and user synchronization on every node. Invalid files can prevent initialization and mismatched identities fail the handshake. To roll back, remove the variable entirely and restart the panel.
 
+### Node certificates
+
+Without `NODE_TLS_CA_FILE`, the panel trusts the certificate that a `grpclib` node shows on the first connection after this update and stores its SHA-256 fingerprint. From then on it sends requests only to a server with this certificate. The dashboard shows the fingerprint under **Nodes → choose a node → Info**. To compare it with the one on the node, run there:
+
+```sh
+openssl x509 -in <SSL_CERT_FILE of the node> -noout -fingerprint -sha256
+```
+
+Marznode creates a certificate when the files in `SSL_CERT_FILE` and `SSL_KEY_FILE` are missing. In a container, set both to a mounted path such as `/var/lib/marznode/server.cert` and `/var/lib/marznode/server.key`. Otherwise every update of the node container creates a new certificate that you must accept.
+
+Reinstalling a node or replacing its certificate creates a new fingerprint. The node then becomes unhealthy with the text "Certificate changed", and its users stay as they were. If you expected the change, accept the new certificate in the same place or with `POST /api/nodes/{id}/accept-certificate` and the body `{"fingerprint": "<refused_fingerprint>"}`. If you did not expect it, check the server and the network path first. Changing the address of a node to another server needs the same step.
+
+With `NODE_TLS_CA_FILE`, the panel relies on the trusted issuers instead, so certificates can be renewed without this step.
+
+The `grpcio` connection has no encryption. It can be chosen only for a node on the panel's own host. Nodes that already use it over a network keep working and cause a warning in the panel log at startup. Switch them to `grpclib`.
+
 ### Node proxies
 
-A `grpclib` node can be reached through a SOCKS5, SOCKS4 or HTTP CONNECT proxy, set in the node dialog or with `proxy_url` in the node API (for example `socks5://user:password@proxy-host:1080`). Use it when the panel cannot reach a node's address directly. The proxy carries only TCP: TLS and gRPC still run end to end between panel and node, so the proxy cannot read user keys. SOCKS5 resolves node host names on the proxy. No node upgrade is required. `grpcio` nodes are plaintext and cannot use a proxy. Node responses show the proxy with its password masked. Sending the unchanged masked value back keeps the saved password. A masked value with a different scheme, user, host or port, or one that no longer matches the saved proxy, is refused with a request to type the password again, so a saved password never moves to another proxy. If a node's proxy was edited with a changed address under an earlier build of this version, its stored password may have become the literal text `***`; type the real password again. A password that really is `***` must be written percent-encoded, as `%2A%2A%2A`. An empty value or `null` removes the proxy. Ports must be between 1 and 65535. Leaving the field out keeps it unchanged.
+A `grpclib` node can be reached through a SOCKS5, SOCKS4 or HTTP CONNECT proxy, set in the node dialog or with `proxy_url` in the node API (for example `socks5://user:password@proxy-host:1080`). Use it when the panel cannot reach a node's address directly. The proxy carries only TCP: TLS and gRPC still run end to end between panel and node. The proxy cannot read user keys once the panel knows the node: after the first connection stored its [certificate](#node-certificates), or with `NODE_TLS_CA_FILE`. On the first connection without that file, a dishonest proxy can pretend to be the node. Compare the certificate then. SOCKS5 resolves node host names on the proxy. No node upgrade is required. `grpcio` nodes are plaintext and cannot use a proxy. Node responses show the proxy with its password masked. Sending the unchanged masked value back keeps the saved password. A masked value with a different scheme, user, host or port, or one that no longer matches the saved proxy, is refused with a request to type the password again, so a saved password never moves to another proxy. If a node's proxy was edited with a changed address under an earlier build of this version, its stored password may have become the literal text `***`; type the real password again. A password that really is `***` must be written percent-encoded, as `%2A%2A%2A`. An empty value or `null` removes the proxy. Ports must be between 1 and 65535. Leaving the field out keeps it unchanged.
 
 Check the panel logs for snapshot, update stream and traffic polling errors by node ID. A successful connection alone does not confirm individual updates. Check node logs for rejected inbound tags.
 
@@ -191,7 +307,7 @@ Stop here if the panel is missing, the revision is unknown or newer, or you cann
 
 Check `SQLALCHEMY_DATABASE_URL` in the active service environment and `.env` privately. Compose's `environment` can override `env_file`. Do not share credentials or unredacted Compose output.
 
-> **SQLite users:** The [upstream installer](https://github.com/marzneshin/marzneshin-deploy/blob/master/docker-compose-sqlite.yml) normally sets `sqlite:////var/lib/marzneshin/db.sqlite3`. Replacing the whole Compose file with the [repository sample](../docker-compose.yml) can lose this setting. The default relative URL `sqlite:///db.sqlite3` points inside the container at `/app/db.sqlite3`. If the live database is in the container layer, stop the panel, copy the database and any journal/WAL files to persistent storage, then verify the mount and absolute URL **before recreating the container**.
+> **SQLite users:** The [upstream installer](https://github.com/marzneshin/marzneshin-deploy/blob/master/docker-compose-sqlite.yml) and [this one](../deploy/docker-compose-sqlite.yml) normally set `sqlite:////var/lib/marzneshin/db.sqlite3`. Replacing the whole Compose file with the [repository sample](../docker-compose.yml) can lose this setting. The default relative URL `sqlite:///db.sqlite3` points inside the container at `/app/db.sqlite3`. If the live database is in the container layer, stop the panel, copy the database and any journal/WAL files to persistent storage, then verify the mount and absolute URL **before recreating the container**.
 
 ### 2. Pull the fork and save the old image
 

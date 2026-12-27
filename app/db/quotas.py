@@ -7,6 +7,8 @@ from sqlalchemy import case, func, select, update
 
 from .models import Admin, AdminQuota, User
 
+_HALF = 2**32
+
 
 class QuotaError(ValueError):
     """Stable reason code for rejected admin or user changes."""
@@ -22,11 +24,15 @@ def _usage(db, ids, *, lock=False):
     if not ids:
         return {}
     remaining = User.data_limit - func.coalesce(User.used_traffic, 0)
+    unspent = case((remaining > 0, remaining), else_=0)
+    # SQLite cannot add up integers beyond 64 bits. Sum two halves instead.
+    low = unspent % _HALF
     query = (
         select(
             User.admin_id,
             func.count(),
-            func.sum(case((remaining > 0, remaining), else_=0)),
+            func.sum((unspent - low) // _HALF),
+            func.sum(low),
             func.count(case((User.data_limit.is_(None), 1))),
         )
         .where(User.admin_id.in_(ids), User.removed.is_(False))
@@ -37,8 +43,8 @@ def _usage(db, ids, *, lock=False):
     if lock and db.get_bind().dialect.name in ("mysql", "mariadb"):
         query = query.with_for_update()
     return {
-        owner: _Usage(count, int(reserved), unlimited)
-        for owner, count, reserved, unlimited in db.execute(query)
+        owner: _Usage(count, int(high) * _HALF + int(low), unlimited)
+        for owner, count, high, low, unlimited in db.execute(query)
     }
 
 

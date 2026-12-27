@@ -26,6 +26,8 @@ const handleSuccess = (value: NodeType) => {
         {
             description: i18n.t('events.update.success.desc')
         })
+    if (value.message)
+        toast.warning(value.name, { description: value.message, duration: 20000 })
     queryClient.invalidateQueries({ queryKey: [NodesQueryFetchKey] })
 }
 

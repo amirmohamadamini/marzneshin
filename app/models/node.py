@@ -133,10 +133,16 @@ class NodeModify(Node):
     )
 
 
+class NodeCertificate(BaseModel):
+    fingerprint: str = Field(pattern="^[0-9a-f]{64}$")
+
+
 class NodeResponse(Node):
     xray_version: str | None = None
     status: NodeStatus
     message: str | None = None
+    certificate_fingerprint: str | None = None
+    refused_fingerprint: str | None = None
     model_config = ConfigDict(from_attributes=True)
     inbound_ids: list[int] | None = None
     backends: list[Backend]

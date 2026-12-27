@@ -19,6 +19,36 @@
 - Expiry warnings are neither skipped nor repeated when the check runs late or early, and notifications carry the time they were created. Remaining days in Telegram messages are counted in UTC.
 - Regular admins get 403 instead of an error for users without an owner. A user's services no longer show services or users the admin cannot access.
 - Admin tokens in URLs are masked in the web server logs.
+- New MySQL and MariaDB installations use random passwords and a separate database account for the panel. The installer takes its Compose files and the sample Xray config from this repository. `docker-compose.yml`, `.env` and new data directories are readable by root only, and a new SQLite database only by the panel's user.
+- **Action needed on older MySQL and MariaDB installations:** older installers used a fixed database password. The panel log and, from the second run on, `marzneshin update` warn about it. Follow [database passwords](docs/migration.md#database-passwords). The password is never changed automatically.
+- The sample Xray config also applies its private address rule to domain names and blocks `localhost` names. Existing configs are not changed, not even by a repeated install. Review yours with [private destinations in Xray](docs/migration.md#private-destinations-in-xray).
+- `marzneshin update` identifies the publishing repository by its permanent GitHub number. Installations from another fork must confirm it once. Run `sudo marzneshin update` twice for this version: the first run installs the new command, and the second one also restricts access to existing SQLite files. See [installed files and passwords](docs/migration.md#installed-files-and-passwords).
+- Optional: `sudo marzneshin node-tls` turns on mutual TLS between the panel and the node on the same host. The default connection stays as it was. See [mutual TLS for the local node](docs/migration.md#mutual-tls-for-the-local-node).
+- Background jobs process every user separately. A user that cannot be processed is logged by id and no longer stops expiry, quota, reset, notification or traffic jobs for others. A notification that fails no longer affects traffic accounting.
+- New and changed users accept a `usage_duration` from 1 second to 100 years and a `data_limit` up to 2^50 bytes (1 PiB). `0` still means unlimited. An edit that would leave a user without a valid expiry gets 422 and changes nothing. Stored users outside these limits still load and can be corrected. See [user limits](docs/migration.md#user-limits).
+- Edits to a user reach every node the user was or is assigned to, also while the user or its owner is suspended. Requests for a user that was removed in the meantime get 404 and leave it removed.
+- A request that is refused releases its database locks at once, so parallel requests for the same user or admin get their answer without waiting.
+- Disabling or deleting a node tells it to drop all its users first. So does moving a node to another address or port, for the old server. If the server does not answer within five seconds, the panel shows a warning with its address, and Marznode must be stopped there.
+- An admin who still has users can no longer be deleted (409 in the API, an error in the CLI). Transfer or remove the users first.
+- Turning off **Modify users access** for an admin now also blocks creating users.
+- When an admin edits a user, services that were withdrawn from that admin are removed from the user. Edits by sudo admins keep them.
+- A sudo admin can no longer be saved as disabled, because the switch never applied to sudo accounts. Accounts already stored that way keep working and can be edited.
+- The panel remembers the TLS certificate of each `grpclib` node from the first connection on. If a node later shows another one, the panel sends it nothing until a sudo admin accepts the new certificate under **Nodes → Info**. This does not apply with `NODE_TLS_CA_FILE`. Revision `8e4b7d1c3a52` adds the columns. See [node certificates](docs/migration.md#node-certificates).
+- New nodes can use the unencrypted `grpcio` connection only on the panel's own host. Existing nodes keep working and the panel logs a warning for them.
+- Traffic reported by a node counts only for users it serves or served in the last day. Impossible amounts are ignored and logged.
+- Restarting a backend no longer lets an older update overwrite the new user list, and changes made while a node is offline no longer wait in memory. The node gets the full list when it returns.
+- **Everyone logs in once more after this update.** Admin sessions are now tied to the stored password and end when it changes in any way, including a database restore. API integrations with a stored token need a new one, also with `JWT_ACCESS_TOKEN_EXPIRE_MINUTES=0`. See [login limit and sessions](docs/migration.md#login-limit-and-password-length).
+- An open node log closes within a few seconds when the admin's session ends or loses sudo access.
+- Admin login also answers 429 after 100 failed attempts from one client for any usernames, and blocked usernames stay blocked for the full five minutes. Private and carrier-grade NAT addresses and Unix sockets are exempt from this second limit.
+- Requests over 8 MiB, and login requests over 64 KiB, get 413 while they arrive.
+- Requests of an admin whose account was just deleted get 401. See [admins, users and nodes](docs/migration.md#access-rules-for-admins-and-nodes) for all changes to access rules.
+- Subscription links of disabled, expired or limited users no longer contain hosts when **Placeholder if disabled** is off. The dashboard preview and the CLI export still show them.
+- The bundled Xray subscription template opens its local SOCKS and HTTP ports on the user's own device only.
+- The panel logs a warning when it listens on the network without TLS. See [panel address and TLS](docs/migration.md#panel-address-and-tls).
+- `/openapi.json` is served only with `DOCS=true`. Subscription keys are masked in the web server logs.
+- Webhooks no longer follow redirects, so enter the final address. Telegram messages are sent again once after the delay Telegram asks for, and send errors no longer show the bot token or proxy password.
+- The expiry filter works in UTC whatever the time zone of the database server is.
+- New panels start without a support link. Revision `c71f0a9d5e28` also clears it on panels that still have the original `t.me/support`.
 - Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
 - Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
 - Removed the last WireGuard credential code and the PyNaCl dependency.

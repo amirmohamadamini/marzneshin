@@ -14,13 +14,17 @@ from urllib.parse import urlsplit
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from app import marznode
 from app.db import crud
+from app.db.quotas import QuotaError
 from app.db.models import (
     Admin,
+    AdminQuota,
     HostChain,
     Inbound,
     InboundHost,
@@ -35,10 +39,13 @@ from app.models.node import NodeCreate, NodeModify
 from app.models.proxy import InboundHost as HostInput
 from app.models.proxy import InboundHostResponse
 from app.models.service import ServiceModify
+from app.models.admin import QuotaSettings
+from app.models.user import InvalidExpiry, UserCreate, UserModify
 from app.routes import admin as admin_routes
 from app.routes import inbounds as host_routes
 from app.routes import node as node_routes
 from app.routes import service as service_routes
+from app.routes import user as user_routes
 from app.routes.subscription_templates import host_generated
 from app.utils import share
 
@@ -78,7 +85,7 @@ def db(request, tmp_path):
         other = Service(id=2, name="other", inbounds=inbounds[2:])
         db.add_all(
             [
-                Node(id=i, name=f"node-{i}", address=f"n{i}")
+                Node(id=i, name=f"node-{i}", address=f"n{i}", port=53042)
                 for i in range(11, 14)
             ]
         )
@@ -217,7 +224,239 @@ def test_bulk_disable_and_enable_resync_once(db, resync):
     assert all(u.enabled and u.activated for u in db.query(User))
 
 
+# --------------------------------------------------------------- users
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The inbounds each per-user update was sent for, and as what."""
+    calls = []
+
+    def update(user, old_inbounds=None, remove=False):
+        nodes = {i.node_id for i in user.inbounds}
+        nodes |= {i[0] for i in old_inbounds or ()}
+        calls.append((user.id, nodes, remove))
+
+    monkeypatch.setattr(marznode.operations, "update_user", update)
+    monkeypatch.setattr(user_routes, "notify", AsyncMock())
+    return calls
+
+
+def edit(db, user_id, admin=ROOT, **changes):
+    user = db.get(User, user_id)
+    change = UserModify(username=user.username, **changes)
+    return asyncio.run(user_routes.modify_user(user, change, db, admin, None))
+
+
+def test_edit_during_a_suspension_reaches_old_and_new_nodes(db, sent):
+    db.add(AdminQuota(admin_id=2, traffic_limit=10, used_traffic=10))
+    db.commit()
+    # The review that disconnects the owner's users has not run yet.
+    assert db.get(User, 1).activated and not db.get(User, 1).is_active
+    edit(db, 1, service_ids=[2])
+    assert sent == [(1, {11, 12, 13}, True)]
+    assert not db.get(User, 1).activated
+
+
+def test_edit_without_changes_for_nodes_sends_nothing(db, sent):
+    edit(db, 1, note="text")
+    edit(db, 3, note="text")
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "enable_user",
+        "disable_user",
+        "reset_user_data_usage",
+        "revoke_user_subscription",
+        "remove_user",
+        "modify_user",
+        "set_owner",
+    ],
+)
+def test_user_removed_in_the_meantime_stays_removed(
+    db, sent, monkeypatch, action
+):
+    user = db.get(User, 3 if action == "enable_user" else 1)
+    monkeypatch.setattr(crud, "get_user", lambda db, username: user)
+    assert not user.removed
+    with Session(db.get_bind()) as other:
+        crud.remove_user(other, other.get(User, user.id))
+    args = {
+        "modify_user": (user, UserModify(username="one"), db, ROOT, None),
+        "set_owner": ("one", "root", db, ROOT),
+    }.get(action, (user, db, ROOT, None))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(getattr(user_routes, action)(*args))
+    assert error.value.status_code == 404
+    assert not sent
+    db.expire_all()
+    assert user.removed and not user.activated
+
+
+def test_edit_drops_services_withdrawn_from_the_admin(db, sent):
+    db.get(User, 1).services = db.query(Service).all()
+    db.commit()
+    limited = SimpleNamespace(
+        id=2,
+        username="owner",
+        is_sudo=False,
+        all_services_access=False,
+        service_ids=[1],
+    )
+    edit(db, 1, note="by sudo")
+    assert {s.id for s in db.get(User, 1).services} == {1, 2}
+    edit(db, 1, limited, note="by owner")
+    assert {s.id for s in db.get(User, 1).services} == {1}
+    assert sent == [(1, {11, 12, 13}, False)]
+
+
+OWNER = SimpleNamespace(
+    id=2,
+    username="owner",
+    is_sudo=False,
+    all_services_access=True,
+    service_ids=[],
+)
+REFUSED = {
+    "already enabled": (HTTPException, "enable_user", 1, ROOT, None),
+    "already disabled": (HTTPException, "disable_user", 3, ROOT, None),
+    "cleanup protection": (
+        HTTPException,
+        "modify_user",
+        1,
+        OWNER,
+        {"protected_from_cleanup": True},
+    ),
+    "expiry": (InvalidExpiry, "modify_user", 1, ROOT, {"note": "text"}),
+}
+
+
+@contextmanager
+def refused(db, error):
+    """The error must not leave a transaction, which would hold locks."""
+    with pytest.raises(error):
+        yield
+    assert not db.in_transaction()
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_refused_change_of_a_user_ends_the_transaction(db, sent, case):
+    error, action, user_id, admin, change = REFUSED[case]
+    user = db.get(User, user_id)
+    if case == "expiry":
+        user.expire_strategy = "start_on_first_use"
+        db.commit()
+    args = (user, db, admin, None)
+    if action == "modify_user":
+        change = UserModify(username=user.username, **change)
+        args = (user, change, db, admin, None)
+    with refused(db, error):
+        asyncio.run(getattr(user_routes, action)(*args))
+    assert not sent
+
+
+def test_refused_quota_changes_end_the_transaction(db, sent):
+    settings = QuotaSettings(
+        mode="actual",
+        user_limit=3,
+        traffic_limit=None,
+        expires_at=None,
+        monthly=False,
+        warning_percent=80,
+    )
+    with refused(db, QuotaError):
+        asyncio.run(admin_routes.set_quota("root", settings, db, ROOT))
+    with refused(db, QuotaError):
+        asyncio.run(admin_routes.reset_quota("owner", db, ROOT))
+    db.add(AdminQuota(admin_id=2, user_limit=3))
+    db.commit()
+    new = UserCreate(username="four", expire_strategy="never", service_ids=[])
+    with refused(db, QuotaError):
+        asyncio.run(user_routes.add_user(new, db, OWNER, None))
+    db.get(User, 1).admin_id = None
+    db.commit()
+    db.add(User(username="more", key="a4", admin_id=2))
+    db.commit()
+    with refused(db, QuotaError):
+        asyncio.run(user_routes.set_owner("one", "owner", db, ROOT))
+
+
+def test_admin_removed_twice_ends_the_transaction(db):
+    gone = db.get(Admin, 2)
+    with Session(db.get_bind()) as other:
+        other.query(User).filter(User.admin_id == 2).update({"admin_id": None})
+        other.delete(other.get(Admin, 2))
+        other.commit()
+    with refused(db, NoResultFound):
+        crud.remove_admin(db, gone)
+
+
 # ---------------------------------------------------------------- nodes
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    node = SimpleNamespace(stop=AsyncMock(return_value=True))
+    monkeypatch.setattr(marznode, "nodes", {11: node})
+    monkeypatch.setattr(marznode.operations, "add_node", AsyncMock())
+    monkeypatch.setattr(node_routes, "get_tls_certificate", lambda db: None)
+    return node
+
+
+def change_node(db, **changes):
+    return asyncio.run(
+        node_routes.modify_node(11, NodeModify(**changes), db, ROOT)
+    )
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_disabled_node_is_told_to_drop_its_users(db, connected, cleared):
+    connected.stop.return_value = cleared
+    node = change_node(db, status="disabled")
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    assert 11 not in marznode.nodes
+    assert (node.message is None) is cleared
+    assert cleared or "n11 port 53042" in node.message
+    assert change_node(db, status="healthy").message is None
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_deleted_node_is_told_to_drop_its_users(db, connected, cleared):
+    connected.stop.return_value = cleared
+    result = asyncio.run(node_routes.remove_node(11, db, ROOT))
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    assert (result["message"] is None) is cleared
+    assert cleared or "n11 port 53042" in result["message"]
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+@pytest.mark.parametrize("change", [{"address": "new"}, {"port": 6000}])
+def test_old_server_of_a_moved_node_drops_its_users(
+    db, connected, change, cleared
+):
+    connected.stop.return_value = cleared
+    node = change_node(db, **change)
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    marznode.operations.add_node.assert_awaited_once()
+    assert (node.message is None) is cleared
+    assert cleared or "n11 port 53042" in node.message
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "renamed"},
+        {"usage_coefficient": 2},
+        {"connection_backend": "grpclib", "proxy_url": "socks5://localhost:1"},
+        {"name": "renamed", "address": "n11", "port": 53042},
+    ],
+)
+def test_reconnecting_a_node_keeps_its_users(db, connected, change):
+    change_node(db, **change)
+    connected.stop.assert_awaited_once_with(clear_users=False)
 
 
 def test_deleting_a_node_keeps_usage_without_loading_it(db):

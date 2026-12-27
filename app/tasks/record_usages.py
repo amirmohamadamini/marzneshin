@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import batched
 from uuid import uuid4
 
@@ -19,10 +19,12 @@ from app.db import GetDB
 from app.db.models import (
     Admin,
     AdminQuota,
+    Inbound,
     Node,
     NodeUsage,
     NodeUserUsage,
     PendingUsage,
+    Service,
     User,
 )
 from app.db.quotas import reset_monthly
@@ -33,6 +35,62 @@ from app.tasks.data_usage_percent_reached import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The most bytes that one reply of a node, by default every 30 seconds, may hold
+# for one user and for all of them. This keeps the counters from overflowing. It
+# does not stop a hostile node from charging the users it serves.
+MAX_USER_SAMPLE = 2**47
+MAX_NODE_SAMPLE = 2**50
+
+
+def _plausible(node_id, samples):
+    """Drop values that no user can have caused. They would block accounts
+    and can overflow the counters."""
+    kept = [s for s in samples if 0 <= s["value"] <= MAX_USER_SAMPLE]
+    if len(kept) != len(samples):
+        logger.error(
+            "Node %s reported impossible traffic for %s users; ignored",
+            node_id,
+            len(samples) - len(kept),
+        )
+    return kept
+
+
+def _served_users(db, node_id, samples, now):
+    """Drop samples of unknown users and of users the node never served."""
+    ids = {sample["uid"] for sample in samples}
+    known = set()
+    for batch in batched(ids, 900):
+        known.update(
+            db.scalars(
+                select(User.id)
+                .join(User.services)
+                .join(Service.inbounds)
+                .where(User.id.in_(batch), Inbound.node_id == node_id)
+                .distinct()
+            )
+        )
+    # The last traffic of a user can arrive after the node was taken away.
+    for batch in batched(ids - known, 900):
+        known.update(
+            db.scalars(
+                select(NodeUserUsage.user_id)
+                .join(User, User.id == NodeUserUsage.user_id)
+                .where(
+                    NodeUserUsage.created_at >= now - timedelta(days=1),
+                    NodeUserUsage.node_id == node_id,
+                    NodeUserUsage.user_id.in_(batch),
+                )
+                .distinct()
+            )
+        )
+    if ids - known:
+        logger.warning(
+            "Node %s reported traffic for %s users it does not serve; ignored",
+            node_id,
+            len(ids - known),
+        )
+    return [sample for sample in samples if sample["uid"] in known]
 
 
 def record_user_usage_logs(db, params, node_id, created_at):
@@ -125,6 +183,10 @@ def _capture_quota_owners(db, samples):
             sample["admin_id"] = owners[sample["uid"]]
 
 
+def _samples(usage):
+    return [{"uid": uid, "value": value} for uid, value in usage.items()]
+
+
 async def get_users_stats(
     node_id: int, node: MarzNodeBase, recorded_at=None
 ) -> PendingUsage | None:
@@ -136,18 +198,24 @@ async def get_users_stats(
         )
         return None
 
-    raw = 0
-    params = []
+    # One sample per user, so that many small values cannot pass the limits.
+    raw_usage = defaultdict(int)
+    values = defaultdict(int)
     for stat in stats:
         if stat.usage:
-            raw += stat.usage
-            params.append(
-                {
-                    "uid": stat.uid,
-                    "value": int(stat.usage * node.usage_coefficient),
-                }
-            )
+            raw_usage[stat.uid] += stat.usage
+            values[stat.uid] += int(stat.usage * node.usage_coefficient)
+    raw_usage = _plausible(node_id, _samples(raw_usage))
+    accepted = {sample["uid"] for sample in raw_usage}
+    params = _plausible(
+        node_id,
+        [s for s in _samples(values) if s["uid"] in accepted],
+    )
+    raw = sum(sample["value"] for sample in raw_usage)
     if not params:
+        return None
+    if raw > MAX_NODE_SAMPLE:
+        logger.error("Node %s reported impossible traffic; ignored", node_id)
         return None
     batch = PendingUsage(
         node_id=node_id,
@@ -163,6 +231,7 @@ async def get_users_stats(
     def stage(db):
         nonlocal captured
         if not captured:
+            params[:] = _served_users(db, node_id, params, batch.recorded_at)
             _capture_quota_owners(db, params)
             captured = True
         db.add(batch)
@@ -205,7 +274,7 @@ async def drain_pending_usage() -> set[int]:
         db.expunge_all()
     blocked = set()
     for batch in pending:
-        if not await _save_usage([batch], batch.recorded_at, recover=True):
+        if not await _recover(batch, batch.recorded_at):
             logger.error(
                 "Cannot apply pending traffic for node %s", batch.node_id
             )
@@ -228,7 +297,7 @@ async def record_user_usages():
     batches = [item for item in results if isinstance(item, PendingUsage)]
     if batches and not await _save_usage(batches, now):
         for batch in batches:
-            if not await _save_usage([batch], now, recover=True):
+            if not await _recover(batch, now):
                 logger.error("Traffic pending for node %s", batch.node_id)
 
     # Propagate staging errors only after accounting for the healthy replies.
@@ -242,7 +311,10 @@ def _write_usage(db, batches, now, recover):
     totals = defaultdict(int)
     admin_totals = defaultdict(int)
     for batch in batches:
-        node_id, params, raw = batch.node_id, batch.samples, batch.raw
+        node_id = batch.node_id
+        # Also for samples that an older version saved unchecked.
+        params = _plausible(node_id, batch.samples)
+        raw = batch.raw if 0 <= batch.raw <= MAX_NODE_SAMPLE else 0
         # The delete and increments commit together. A stale worker cannot
         # claim a newer sample from the same node or apply this one twice.
         claimed = db.execute(
@@ -355,6 +427,19 @@ def _write_usage(db, batches, now, recover):
         stmt, [{"uid": uid, "value": value} for uid, value in totals.items()]
     )
     return notifications
+
+
+async def _recover(batch, now) -> bool:
+    """Apply one saved sample. A failure concerns only its node."""
+    try:
+        return await _save_usage([batch], now, recover=True)
+    except Exception as exc:
+        logger.error(
+            "Traffic write failed for node %s (%s)",
+            batch.node_id,
+            type(exc).__name__,
+        )
+        return False
 
 
 async def _save_usage(batches, now, recover=False):

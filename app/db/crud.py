@@ -1,4 +1,5 @@
 import json
+import logging
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -34,7 +35,7 @@ from app.db.models import (
     HostChain,
     hosts_services,
 )
-from app.models.admin import AdminCreate, AdminPartialModify
+from app.models.admin import AdminCreate, AdminPartialModify, InvalidAdmin
 from app.models.node import (
     NodeCreate,
     NodeModify,
@@ -60,7 +61,11 @@ from app.models.user import (
     UserExpireStrategy,
     UserNodeUsageSeries,
     UserUsageSeriesResponse,
+    InvalidExpiry,
+    expiry_error,
 )
+
+logger = logging.getLogger(__name__)
 
 USER_ONLINE_WINDOW = timedelta(seconds=30)
 
@@ -796,6 +801,33 @@ def create_user(
     return dbuser
 
 
+def lock_user(db: Session, dbuser: User) -> bool:
+    """Read the user again under a lock that lasts until the next commit.
+
+    Return False if it was removed in the meantime. Call it before changing
+    anything, and do not await between this call and the commit: background
+    jobs on the event loop would wait for the lock."""
+    user_id = dbuser.id
+    # A new transaction. The old one can keep showing old rows (InnoDB).
+    db.rollback()
+    owner = db.scalar(select(User.admin_id).where(User.id == user_id))
+    db.rollback()
+    # Lock owners before users, as quota changes do.
+    quotas.before_change(db, owner)
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(User.__table__).where(User.id == user_id).values(id=User.id)
+        )
+    removed = db.scalar(
+        select(User.removed).where(User.id == user_id).with_for_update()
+    )
+    if removed is not False:
+        db.rollback()
+        return False
+    db.refresh(dbuser)
+    return True
+
+
 def remove_user(db: Session, dbuser: User):
     dbuser.username = None
     dbuser.removed = True
@@ -845,6 +877,13 @@ def update_user(
     if modify.usage_duration is not None:
         dbuser.usage_duration = modify.usage_duration
 
+    # A partial edit can be valid alone but not together with stored values.
+    error = expiry_error(
+        dbuser.expire_strategy, dbuser.expire_date, dbuser.usage_duration
+    )
+    if error:
+        raise InvalidExpiry(error)
+
     if modify.service_ids is not None:
         if allowed_services is not None:
             service_ids = [
@@ -856,6 +895,11 @@ def update_user(
         dbuser.services = (
             db.query(Service).filter(Service.id.in_(service_ids)).all()
         )
+    elif allowed_services is not None:
+        # Services withdrawn from the admin go with the admin's next edit.
+        kept = [s for s in dbuser.services if s.id in allowed_services]
+        if len(kept) != len(dbuser.services):
+            dbuser.services = kept
     dbuser.edit_at = datetime.utcnow()
 
     quotas.after_change(db, guard)
@@ -887,15 +931,22 @@ def revoke_user_sub(db: Session, dbuser: User):
 
 
 def update_user_sub(db: Session, dbuser: User, user_agent: str):
-    with db.get_bind().begin() as conn:
-        conn.execute(
-            update(User)
-            .where(User.id == dbuser.id)
-            .values(
-                sub_updated_at=datetime.utcnow(),
-                sub_last_user_agent=user_agent,
-            )
+    # On the request's own connection: a second one per request could leave
+    # the pool empty. The user stays loaded, so nothing is read again.
+    db.execute(
+        update(User)
+        .where(User.id == dbuser.id)
+        .values(
+            sub_updated_at=datetime.utcnow(),
+            sub_last_user_agent=user_agent[:512],
         )
+        .execution_options(synchronize_session=False)
+    )
+    expire_on_commit, db.expire_on_commit = db.expire_on_commit, False
+    try:
+        db.commit()
+    finally:
+        db.expire_on_commit = expire_on_commit
 
 
 def reset_all_users_data_usage(db: Session, admin: Optional[Admin] = None):
@@ -943,7 +994,17 @@ def get_admin(db: Session, username: str) -> Admin | None:
     return db.query(Admin).filter(Admin.username == username).first()
 
 
+def _check_admin(is_sudo, enabled):
+    # Sudo accounts are never locked out, so the switch would only mislead.
+    if is_sudo and not enabled:
+        raise InvalidAdmin(
+            "A sudo admin cannot be disabled. Enable the account or remove "
+            "its sudo access."
+        )
+
+
 def create_admin(db: Session, admin: AdminCreate):
+    _check_admin(admin.is_sudo, admin.enabled)
     dbadmin = Admin(
         username=admin.username,
         hashed_password=admin.hashed_password,
@@ -965,6 +1026,13 @@ def create_admin(db: Session, admin: AdminCreate):
 def update_admin(
     db: Session, dbadmin: Admin, modifications: AdminPartialModify
 ):
+    # Accounts already stored that way can still change everything else.
+    if not dbadmin.is_sudo or dbadmin.enabled:
+        is_sudo, enabled = modifications.is_sudo, modifications.enabled
+        _check_admin(
+            dbadmin.is_sudo if is_sudo is None else is_sudo,
+            dbadmin.enabled if enabled is None else enabled,
+        )
     for attribute in [
         "is_sudo",
         "hashed_password",
@@ -989,9 +1057,31 @@ def update_admin(
     return dbadmin
 
 
+class AdminHasUsers(ValueError):
+    """The users would lose their owner, and with it their quota."""
+
+
 def remove_admin(db: Session, dbadmin: Admin):
-    db.delete(dbadmin)
-    db.commit()
+    admin_id = dbadmin.id
+    # A new transaction, so that a user added just now is seen.
+    db.rollback()
+    try:
+        quotas.before_change(db, admin_id)
+        users = db.scalar(
+            select(func.count(User.id)).where(
+                User.admin_id == admin_id, User.removed.is_(False)
+            )
+        )
+        if users:
+            raise AdminHasUsers(
+                f"This admin still has {users} users. Transfer them to "
+                "another admin or remove them first."
+            )
+        db.delete(dbadmin)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return dbadmin
 
 
@@ -1172,9 +1262,9 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
     if modify.status is NodeStatus.disabled:
         dbnode.status = modify.status
         dbnode.xray_version = None
-        dbnode.message = None
     else:
         dbnode.status = NodeStatus.unhealthy
+    dbnode.message = None
 
     if modify.usage_coefficient is not None:
         dbnode.usage_coefficient = modify.usage_coefficient
@@ -1189,6 +1279,54 @@ def update_node(db: Session, dbnode: Node, modify: NodeModify):
     db.commit()
     db.refresh(dbnode)
     return dbnode
+
+
+CERTIFICATE_CHANGED = (
+    "The node shows a different certificate, so the panel sends it nothing. "
+    "Accept the new certificate if you expected the change."
+)
+
+
+def check_node_certificate(db: Session, node_id: int, fingerprint: str):
+    """Store the first certificate of a node. Afterwards, return False for
+    any other one until `accept_node_certificate` is called."""
+    dbnode = db.get(Node, node_id)
+    if dbnode is None:
+        return False
+    if dbnode.certificate_fingerprint is None:
+        logger.warning(
+            "Node %i: trusting its certificate on first use (SHA-256 %s)",
+            node_id,
+            fingerprint,
+        )
+        dbnode.certificate_fingerprint = fingerprint
+    matches = dbnode.certificate_fingerprint == fingerprint
+    if matches and dbnode.refused_fingerprint:
+        dbnode.refused_fingerprint = dbnode.message = None
+    elif not matches:
+        dbnode.refused_fingerprint = fingerprint
+        dbnode.message = CERTIFICATE_CHANGED
+    db.commit()
+    return matches
+
+
+def accept_node_certificate(
+    db: Session, dbnode: Node, fingerprint: str
+) -> bool:
+    """Trust the certificate that was refused, unless it changed again."""
+    accepted = db.execute(
+        update(Node)
+        .where(Node.id == dbnode.id, Node.refused_fingerprint == fingerprint)
+        .values(
+            certificate_fingerprint=fingerprint,
+            refused_fingerprint=None,
+            message=None,
+        )
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    db.refresh(dbnode)
+    return bool(accepted)
 
 
 def update_node_status(

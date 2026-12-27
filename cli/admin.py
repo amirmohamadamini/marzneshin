@@ -11,7 +11,7 @@ from decouple import config, UndefinedValueError
 from app.db import GetDB
 from app.db import crud
 from app.db.models import Admin, User
-from app.models.admin import AdminCreate, AdminPartialModify
+from app.models.admin import AdminCreate, AdminPartialModify, InvalidAdmin
 from . import utils
 
 app = typer.Typer(no_args_is_help=True)
@@ -24,6 +24,13 @@ def _checked(model, **values):
     except ValidationError as exc:
         reasons = [f'{e["loc"][0]}: {e["msg"]}' for e in exc.errors()]
     utils.error("; ".join(reasons))
+
+
+def _update(db, admin, changes):
+    try:
+        return crud.update_admin(db, admin, changes)
+    except InvalidAdmin as error:
+        utils.error(str(error))
 
 
 @app.command(name="list")
@@ -72,7 +79,10 @@ def delete_admin(
         if yes_to_all or typer.confirm(
             f'Are you sure about deleting "{username}"?', default=False
         ):
-            crud.remove_admin(db, admin)
+            try:
+                crud.remove_admin(db, admin)
+            except crud.AdminHasUsers as error:
+                utils.error(str(error))
             utils.success(f'"{username}" deleted successfully.')
         else:
             utils.error("Operation aborted!")
@@ -152,7 +162,7 @@ def update_admin(
         if not admin:
             utils.error(f'There\'s no admin with username "{username}"!')
 
-        crud.update_admin(db, admin, _get_modify_model(admin))
+        _update(db, admin, _get_modify_model(admin))
         utils.success(f'Admin "{username}" updated successfully.')
 
 
@@ -196,7 +206,7 @@ def import_from_env(
             ):
                 utils.error("Aborted.")
 
-            admin = crud.update_admin(
+            admin = _update(
                 db,
                 current_admin,
                 _checked(AdminPartialModify, password=password, is_sudo=True),

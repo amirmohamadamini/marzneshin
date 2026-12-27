@@ -7,6 +7,7 @@ from app.db.models import User
 from app.models.notification import UserNotification
 from app.models.user import UserResponse
 from app.notification.notifiers import notify
+from app.tasks.isolation import isolated
 
 # End of the last checked window. The next run continues from here, so a late
 # or early run neither skips a user nor notifies one twice.
@@ -31,15 +32,18 @@ async def expire_days_reached():
         return
     shift = timedelta(days=NOTIFY_DAYS_LEFT)
     with GetDB() as db:
-        users = [
-            UserResponse.model_validate(user)
+        users = []
+        for user_id, user in [
+            (user.id, user)
             for user in db.query(User).filter(
                 User.is_active == True,
                 User.activated == True,
                 User.expire_date > start + shift,
                 User.expire_date <= now + shift,
             )
-        ]
+        ]:
+            with isolated(db, "Expiry warning", user_id):
+                users.append(UserResponse.model_validate(user))
     # Only a finished check moves the window; a failed one is repeated.
     _last_end = now
     for user in users:

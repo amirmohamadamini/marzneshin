@@ -10,9 +10,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi_pagination import add_pagination
+from sqlalchemy import make_url
 from uvicorn import Config, Server
 
 from app.config.env import (
+    SQLALCHEMY_DATABASE_URL,
     DEBUG,
     DOCS,
     HOME_PAGE_TEMPLATE,
@@ -27,9 +29,13 @@ from app.config.env import (
     TASKS_EXPIRE_DAYS_REACHED_INTERVAL,
     TASKS_RESET_USER_DATA_USAGE,
 )
+from app.body_limit import LimitBody
 from app.dashboard import DashboardFiles
 from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
+from app.models.admin import InvalidAdmin
+from app.models.user import InvalidExpiry
+from app.utils.system import is_loopback
 from app.tasks.admin_quotas import review_admin_quotas
 from app.templates import render_template
 from . import __version__, marznode
@@ -65,6 +71,7 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs" if DOCS else None,
     redoc_url="/redoc" if DOCS else None,
+    openapi_url="/openapi.json" if DOCS else None,
 )
 
 app.webhooks.include_router(webhooks_router)
@@ -77,6 +84,9 @@ add_pagination(app)
 def home_page():
     return render_template(HOME_PAGE_TEMPLATE)
 
+
+# Added first, so that its errors get the headers of the others.
+app.add_middleware(LimitBody)
 
 app.add_middleware(
     CORSMiddleware,
@@ -129,6 +139,22 @@ async def quota_error(request: Request, exc: QuotaError):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
+@app.exception_handler(InvalidExpiry)
+async def invalid_expiry(request: Request, exc: InvalidExpiry):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": {"expire_strategy": str(exc)}},
+    )
+
+
+@app.exception_handler(InvalidAdmin)
+async def invalid_admin(request: Request, exc: InvalidAdmin):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": str(exc)},
+    )
+
+
 @app.exception_handler(RequestValidationError)
 def validation_exception_handler(
     request: Request, exc: RequestValidationError
@@ -143,9 +169,9 @@ def validation_exception_handler(
 
 
 class HideTokens(logging.Filter):
-    """Mask JWTs that a client sent in a URL, as the node log socket does."""
+    """Mask JWTs and subscription keys that a client sent in a URL."""
 
-    TOKEN = re.compile(r"(token=)[^&\s\"']+")
+    TOKEN = re.compile(r"(token=|/sub/[^/\s?\"']+/)[^/?&\s\"']+")
 
     def filter(self, record: logging.LogRecord) -> bool:
         # The access log formatter needs the arguments, so keep their number.
@@ -167,7 +193,23 @@ def hide_tokens_in_logs():
         logging.getLogger(name).addFilter(HideTokens())
 
 
+def warn_about_settings():
+    if make_url(SQLALCHEMY_DATABASE_URL).password == "12341234":
+        logger.warning(
+            "The database still uses the default password of old installers. "
+            "Change it as described in docs/migration.md, Database passwords."
+        )
+    if not (UVICORN_UDS or UVICORN_SSL_CERTFILE or is_loopback(UVICORN_HOST)):
+        logger.warning(
+            "The panel listens on %s without TLS, so logins can be read on "
+            "the network. Set UVICORN_HOST to 127.0.0.1 behind a TLS reverse "
+            "proxy, or set UVICORN_SSL_CERTFILE and UVICORN_SSL_KEYFILE.",
+            UVICORN_HOST,
+        )
+
+
 async def main():
+    warn_about_settings()
     if not DEBUG:
         app.mount(
             DASHBOARD_PATH,

@@ -42,12 +42,17 @@ class MarzNodeGRPCIO(MarzNodeBase, MarzNodeDB):
         self._monitor_task = asyncio.create_task(self._monitor_channel())
         atexit.register(self._close_channel)
 
-    async def stop(self):
+    async def stop(self, clear_users: bool = False) -> bool:
         atexit.unregister(self._close_channel)
         self._monitor_task.cancel()
         await asyncio.gather(self._monitor_task, return_exceptions=True)
-        await self._disconnect()
+        cleared = True
+        if clear_users:
+            cleared = await self._clear_users()
+        else:
+            await self._disconnect()
         await self._channel.close()
+        return cleared
 
     def _close_channel(self):
         asyncio.run(self._channel.close())

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from urllib.parse import urlsplit
 
@@ -6,7 +7,10 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.client.telegram import TelegramAPIServer
-from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
+from aiogram.exceptions import (
+    TelegramRetryAfter,
+    TelegramUnauthorizedError,
+)
 
 from app.config.env import (
     TELEGRAM_API_BASE_URL,
@@ -27,6 +31,8 @@ from app.utils.proxy import (
 logger = logging.getLogger(__name__)
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# Drop a message that Telegram wants to have later than this, in seconds.
+MAX_RETRY_DELAY = 300
 
 
 def validate_api_base_url(url: str) -> str:
@@ -66,6 +72,13 @@ def create_session(
     return AiohttpSession(**kwargs)
 
 
+def _reason(error: Exception) -> str:
+    """The text of an error without the bot token and the proxy password."""
+    return scrub(
+        str(error) or type(error).__name__, TELEGRAM_PROXY_URL
+    ).replace(TELEGRAM_API_TOKEN, "***")
+
+
 class BotManager:
     _instance = None
 
@@ -97,9 +110,7 @@ class BotManager:
                         if TELEGRAM_PROXY_URL
                         else ""
                     ),
-                    scrub(
-                        str(exc) or type(exc).__name__, TELEGRAM_PROXY_URL
-                    ).replace(TELEGRAM_API_TOKEN, "***"),
+                    _reason(exc),
                 )
         return cls._instance
 
@@ -117,13 +128,20 @@ async def send_message(
         if not recipient_id:
             continue
         try:
-            await bot.send_message(
-                recipient_id,
-                message,
-                parse_mode=parse_mode,
-            )
-        except TelegramAPIError as e:
-            logger.error(e)
+            try:
+                await bot.send_message(
+                    recipient_id, message, parse_mode=parse_mode
+                )
+            except TelegramRetryAfter as limit:
+                if limit.retry_after > MAX_RETRY_DELAY:
+                    raise
+                await asyncio.sleep(limit.retry_after)
+                await bot.send_message(
+                    recipient_id, message, parse_mode=parse_mode
+                )
+        except Exception as exc:
+            # Connection errors of the proxy are no Telegram errors.
+            logger.error("Cannot send to Telegram: %s", _reason(exc))
 
 
 async def send_notification(notif: Notification):

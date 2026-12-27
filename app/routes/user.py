@@ -21,6 +21,8 @@ from app.dependencies import (
     StartDateDep,
     EndDateDep,
     ModifyUsersAccess,
+    get_db_admin,
+    releases_locks,
 )
 from app.models.notification import UserNotification
 from app.models.service import ServiceResponse
@@ -55,6 +57,15 @@ user_filters = [
 ]
 
 
+def _lock_user(db, db_user, admin):
+    """The user can have changed since the request was let in."""
+    if not crud.lock_user(db, db_user):
+        raise HTTPException(status_code=404, detail="User not found")
+    if not admin.is_sudo and db_user.admin_id != admin.id:
+        db.rollback()
+        raise HTTPException(status_code=403, detail="You're not allowed")
+
+
 @router.get("", response_model=Page[UserResponse])
 def get_users(
     db: DBDep,
@@ -72,7 +83,7 @@ def get_users(
     """
     Filters users based on the options
     """
-    dbadmin = crud.get_admin(db, admin.username)
+    dbadmin = get_db_admin(db, admin)
 
     query = db.query(User).filter(User.removed == False)
 
@@ -111,7 +122,13 @@ def get_users(
 
 
 @router.post("", response_model=UserResponse)
-async def add_user(new_user: UserCreate, db: DBDep, admin: AdminDep):
+@releases_locks
+async def add_user(
+    new_user: UserCreate,
+    db: DBDep,
+    admin: AdminDep,
+    modify_access: ModifyUsersAccess,
+):
     """
     Add a new user
 
@@ -130,7 +147,7 @@ async def add_user(new_user: UserCreate, db: DBDep, admin: AdminDep):
         db_user = crud.create_user(
             db,
             new_user,
-            admin=crud.get_admin(db, admin.username),
+            admin=get_db_admin(db, admin),
             allowed_services=(
                 admin.service_ids
                 if not admin.is_sudo and not admin.all_services_access
@@ -155,17 +172,19 @@ async def add_user(new_user: UserCreate, db: DBDep, admin: AdminDep):
 
 
 @router.post("/reset")
+@releases_locks
 async def reset_users_data_usage(db: DBDep, admin: SudoAdminDep):
     """
     Reset all users data usage,
     You will need to restart for this to take effect for now
     """
-    dbadmin = crud.get_admin(db, admin.username)
+    dbadmin = get_db_admin(db, admin)
     crud.reset_all_users_data_usage(db=db, admin=dbadmin)
     return {}
 
 
 @router.delete("/expired")
+@releases_locks
 async def delete_expired(
     passed_time: int,
     db: DBDep,
@@ -185,6 +204,7 @@ def get_user(db_user: UserDep):
 
 
 @router.put("/{username}", response_model=UserResponse)
+@releases_locks
 async def modify_user(
     db_user: UserDep,
     modifications: UserModify,
@@ -197,6 +217,7 @@ async def modify_user(
 
     - set **data_limit** to 0 to make the user unlimited in data, null for no change
     """
+    _lock_user(db, db_user, admin)
     if not admin.is_sudo and modifications.protected_from_cleanup is not None:
         if (
             modifications.protected_from_cleanup
@@ -210,7 +231,7 @@ async def modify_user(
         )
 
     active_before = db_user.is_active
-
+    activated_before = db_user.activated
     old_inbounds = {(i.node_id, i.protocol, i.tag) for i in db_user.inbounds}
     new_user = crud.update_user(
         db,
@@ -227,13 +248,13 @@ async def modify_user(
 
     inbound_change = old_inbounds != new_inbounds
 
-    if (
-        inbound_change and new_user.is_active
-    ) or active_before != active_after:
+    # An inactive user can still be on the nodes until the next review, which
+    # only knows the new inbounds. So the old nodes must be told here.
+    if inbound_change or active_before != active_after:
         marznode.operations.update_user(
-            new_user, old_inbounds, remove=not db_user.is_active
+            new_user, old_inbounds, remove=not active_after
         )
-        db_user.activated = db_user.is_active
+        db_user.activated = active_after
         db.commit()
 
     asyncio.ensure_future(
@@ -246,7 +267,9 @@ async def modify_user(
 
     logger.info("User `%s` modified", db_user.username)
 
-    if active_before != active_after:
+    if active_before != active_after or (
+        activated_before and not db_user.activated
+    ):
         action = (
             UserNotification.Action.user_activated
             if active_after
@@ -272,6 +295,7 @@ async def modify_user(
 
 
 @router.delete("/{username}")
+@releases_locks
 async def remove_user(
     db_user: UserDep,
     db: DBDep,
@@ -281,6 +305,7 @@ async def remove_user(
     """
     Remove a user
     """
+    _lock_user(db, db_user, admin)
     marznode.operations.update_user(db_user, remove=True)
 
     deleted_username = db_user.username
@@ -321,6 +346,7 @@ def get_user_services(user: UserDep, db: DBDep, admin: AdminDep):
 
 
 @router.post("/{username}/reset", response_model=UserResponse)
+@releases_locks
 async def reset_user_data_usage(
     db_user: UserDep,
     db: DBDep,
@@ -330,6 +356,7 @@ async def reset_user_data_usage(
     """
     Reset user data usage
     """
+    _lock_user(db, db_user, admin)
     was_active = db_user.is_active
     db_user = crud.reset_user_data_usage(db, db_user)
 
@@ -354,6 +381,7 @@ async def reset_user_data_usage(
 
 
 @router.post("/{username}/enable", response_model=UserResponse)
+@releases_locks
 async def enable_user(
     db_user: UserDep,
     db: DBDep,
@@ -363,6 +391,7 @@ async def enable_user(
     """
     Enables a user
     """
+    _lock_user(db, db_user, admin)
     if db_user.enabled:
         raise HTTPException(409, "User is already enabled")
 
@@ -388,6 +417,7 @@ async def enable_user(
 
 
 @router.post("/{username}/disable", response_model=UserResponse)
+@releases_locks
 async def disable_user(
     db_user: UserDep,
     db: DBDep,
@@ -397,6 +427,7 @@ async def disable_user(
     """
     Disables a user
     """
+    _lock_user(db, db_user, admin)
     if not db_user.enabled:
         raise HTTPException(409, "User is not enabled")
     db_user.enabled = False
@@ -419,6 +450,7 @@ async def disable_user(
 
 
 @router.post("/{username}/revoke_sub", response_model=UserResponse)
+@releases_locks
 async def revoke_user_subscription(
     db_user: UserDep,
     db: DBDep,
@@ -428,6 +460,7 @@ async def revoke_user_subscription(
     """
     Revoke users subscription (Subscription link and proxies)
     """
+    _lock_user(db, db_user, admin)
     db_user = crud.revoke_user_sub(db, db_user)
 
     if db_user.is_active:
@@ -461,6 +494,7 @@ def get_user_usage(
 
 
 @router.put("/{username}/set-owner", response_model=UserResponse)
+@releases_locks
 async def set_owner(
     username: str, admin_username: str, db: DBDep, admin: SudoAdminDep
 ):
@@ -472,6 +506,7 @@ async def set_owner(
     if not new_admin:
         raise HTTPException(status_code=404, detail="Admin not found")
 
+    _lock_user(db, db_user, admin)
     db_user = crud.set_owner(db, db_user, new_admin)
     if db_user.activated != db_user.is_active:
         db_user.activated = db_user.is_active

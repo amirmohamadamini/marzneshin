@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from aiogram.exceptions import TelegramRetryAfter
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
@@ -243,3 +244,95 @@ def test_days_left_repeats_a_failed_check(expiry_run, monkeypatch):
         expiry_run(20)
     monkeypatch.setattr(days_left, "GetDB", works)
     assert expiry_run(45) == ["at_1", "at_45"]
+
+
+def test_owner_name_is_escaped(user):
+    user.owner_username = "<b>&"
+    text = create_text(UserDeactivated(user=user))
+    assert "&lt;b&gt;&amp;" in text
+
+
+@pytest.fixture
+def bot(monkeypatch):
+    bot = SimpleNamespace(send_message=AsyncMock())
+    monkeypatch.setattr(
+        telegram.BotManager, "get_instance", AsyncMock(return_value=bot)
+    )
+    monkeypatch.setattr(telegram, "TELEGRAM_API_TOKEN", "123:token")
+    monkeypatch.setattr(telegram, "TELEGRAM_ADMIN_ID", [1, 2])
+    monkeypatch.setattr(telegram, "TELEGRAM_LOGGER_CHANNEL_ID", None)
+    monkeypatch.setattr(
+        telegram, "TELEGRAM_PROXY_URL", "socks5://localhost:1080"
+    )
+    return bot
+
+
+def test_telegram_errors_hide_credentials(bot, monkeypatch, caplog):
+    monkeypatch.setattr(
+        telegram,
+        "TELEGRAM_PROXY_URL",
+        "socks5://name:{}@localhost:1080".format("pass-word"),
+    )
+    bot.send_message.side_effect = OSError("bot123:token via pass-word")
+    asyncio.run(telegram.send_message("text"))
+    # The second recipient is tried too.
+    assert bot.send_message.await_count == 2
+    assert "bot*** via ***" in caplog.text
+    assert "123:token" not in caplog.text and "pass-word" not in caplog.text
+
+
+def test_telegram_limit_is_respected_once(bot, monkeypatch, caplog):
+    def limited(seconds):
+        return TelegramRetryAfter(Mock(), "Too Many Requests", seconds)
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram.asyncio, "sleep", sleep)
+    bot.send_message.side_effect = [limited(7), None, limited(9), limited(9)]
+    asyncio.run(telegram.send_message("text"))
+    assert [c.args[0] for c in sleep.await_args_list] == [7, 9]
+    assert [c.args[0] for c in bot.send_message.await_args_list] == [
+        1,
+        1,
+        2,
+        2,
+    ]
+    assert caplog.text.count("Cannot send to Telegram") == 1
+
+    # Not for longer than a message is worth.
+    bot.send_message.side_effect = [limited(86400), None]
+    asyncio.run(telegram.send_message("text"))
+    assert sleep.await_count == 2
+
+
+def test_webhook_follows_no_redirect_and_logs_little(monkeypatch, caplog):
+    requests = []
+
+    async def handle(reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        path = head.split()[1].decode()
+        requests.append(path)
+        status = {
+            "/ok": b"200 OK\r\nContent-Length: 0",
+            "/moved": b"307 Moved\r\nLocation: /ok\r\nContent-Length: 0",
+            "/error": b"500 Error\r\nContent-Length: 5000000",
+        }[path]
+        writer.write(b"HTTP/1.1 " + status + b"\r\n\r\n")
+        if path == "/error":
+            writer.write(b"line\nWARNING: forged " + b"x" * 5000)
+        await writer.drain()
+        writer.close()
+
+    async def run():
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            return [
+                await webhook.send_req(f"http://127.0.0.1:{port}{path}", [])
+                for path in ("/ok", "/moved", "/error")
+            ]
+
+    assert asyncio.run(run()) == [True, False, False]
+    assert requests == ["/ok", "/moved", "/error"]
+    record = caplog.records[-1].getMessage()
+    assert "line\\nWARNING" in record and "\n" not in record
+    assert len(record) < 700

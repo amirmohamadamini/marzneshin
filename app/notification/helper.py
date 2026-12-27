@@ -82,7 +82,9 @@ def prepare_data(notif: Notification) -> dict:
             else "Never"
         ),
         "services": user.service_ids if user.service_ids else "",
-        "owner_username": user.owner_username,
+        "owner_username": (
+            html.quote(user.owner_username) if user.owner_username else None
+        ),
         "by": html.quote(by.username) if by else None,
     }
 

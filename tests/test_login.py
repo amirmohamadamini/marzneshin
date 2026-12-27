@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import quote
 
 import pytest
 from fastapi import HTTPException
@@ -21,6 +22,7 @@ def clock(monkeypatch):
     now = SimpleNamespace(value=1000.0)
     monkeypatch.setattr(routes, "monotonic", lambda: now.value)
     monkeypatch.setattr(routes, "_failed_logins", {})
+    monkeypatch.setattr(routes, "_failed_networks", {})
     return now
 
 
@@ -103,6 +105,115 @@ def test_success_clears_the_count(login):
     assert not routes._failed_logins
 
 
+def test_one_network_cannot_try_many_names(login, clock):
+    names = [login(username=f"name-{i}") for i in range(100)]
+    assert names == [401] * 100
+    assert login("short") == 429
+    assert login(username="another") == 429
+    assert login("short", ip="192.0.2.2") == 200
+    clock.value += 301
+    assert login("short") == 200
+
+
+def test_success_clears_only_its_own_attempt_for_the_network(login):
+    for i in range(99):
+        login(username=f"name-{i}")
+    assert [login("short") for _ in range(5)] == [200] * 5
+    assert login(username="another") == 401
+    assert login("short") == 429
+
+
+def test_successful_logins_leave_nothing_behind(login):
+    assert [login("short") for _ in range(150)] == [200] * 150
+    assert not routes._failed_networks
+
+
+@pytest.mark.parametrize(
+    "ip", [None, "127.0.0.1", "172.18.0.2", "100.64.0.1", "fd00::1"]
+)
+def test_visitors_behind_an_unknown_proxy_do_not_lock_out_each_other(
+    login, ip
+):
+    for i in range(120):
+        assert login(username=f"name-{i}", ip=ip) == 401
+    assert login("short", ip=ip) == 200
+
+
+def test_many_names_do_not_lift_a_block(login, monkeypatch):
+    monkeypatch.setattr(routes, "LOGIN_MAX_TRACKED", 5)
+    assert [login(ip=None) for _ in range(10)] == [401] * 10
+    for i in range(50):
+        login(username=f"name-{i}", ip=None)
+    assert login("short", ip=None) == 429
+    assert len(routes._failed_logins) <= 7
+
+
+def test_unknown_names_check_a_password_too(monkeypatch):
+    checked = []
+    monkeypatch.setattr(
+        "app.models.admin.bcrypt.checkpw",
+        lambda secret, stored: checked.append(stored) or True,
+    )
+    for account in (None, SimpleNamespace(hashed_password=None)):
+        monkeypatch.setattr(
+            routes.crud, "get_admin", lambda db, name, found=account: found
+        )
+        assert routes.authenticate_admin(None, "missing", "guess") is None
+    # The cost that new passwords get.
+    assert [stored[:7] for stored in checked] == [b"$2b$12$"] * 2
+
+
+def post(path, chunks, headers=()):
+    """Send a body in chunks and return the status and the chunks read."""
+    left = list(chunks)
+    status = []
+
+    async def receive():
+        if not left:
+            return {"type": "http.disconnect"}
+        body = left.pop(0)
+        return {"type": "http.request", "body": body, "more_body": bool(left)}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            status.append(message["status"])
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"application/x-www-form-urlencoded"),
+            *headers,
+        ],
+        "scheme": "http",
+        "server": ("test", 80),
+        "client": ("192.0.2.1", 1),
+    }
+    asyncio.run(marzneshin.app(scope, receive, send))
+    return status[0], len(chunks) - len(left)
+
+
+@pytest.mark.parametrize("path", ["/api/admins/token", "/api/admins"])
+def test_large_requests_are_refused_while_they_arrive(path, monkeypatch):
+    monkeypatch.setattr("app.body_limit.MAX_BODY", 64 * 1024)
+    chunk = b"a" * 1024
+    assert post(path, [chunk] * 500) == (413, 65)
+    assert post(path, [chunk], [(b"content-length", b"9999999")]) == (413, 0)
+
+
+def test_longest_password_fits_the_login_request(monkeypatch):
+    monkeypatch.setattr(
+        routes, "authenticate_admin", lambda db, name, password: None
+    )
+    monkeypatch.setattr(routes.crud, "get_admin", lambda db, name: None)
+    monkeypatch.setattr(routes, "_failed_logins", {})
+    password = quote("\U0001f511" * 4096)
+    body = f"username=admin&password={password}".encode()
+    assert post("/api/admins/token", [body])[0] == 401
+
+
 def test_old_entries_are_dropped_and_memory_is_bounded(
     login, clock, monkeypatch
 ):
@@ -171,16 +282,51 @@ def test_token_is_masked_in_web_server_logs():
             "/api/nodes/1/xray/logs?a=1&token=ey.secret.sig",
         )
         logging.getLogger("uvicorn.error").error("GET /?token=ey.secret.sig")
+        for tail in ("", "/xray", "/usage?start=1"):
+            logging.getLogger("uvicorn.error").error(
+                '%s - "GET %s HTTP/1.1"', "x", f"/sub/bob/secretkey{tail}"
+            )
     finally:
         for name in names:
             logger = logging.getLogger(name)
             logger.removeHandler(keep)
             for f in list(logger.filters):
                 logger.removeFilter(f)
-    assert len(lines) == 3
+    assert len(lines) == 6
     assert "secret" not in "".join(lines)
     assert "/api/x?token=***&a=1" in lines[0] and "200" in lines[0]
     assert lines[1].endswith('logs?a=1&token=***" [accepted]')
+    assert "/sub/bob/*** HTTP" in lines[3]
+    assert "/sub/bob/***/xray" in lines[4]
+    assert "/sub/bob/***/usage?start=1" in lines[5]
+
+
+@pytest.mark.parametrize(
+    "settings,warned",
+    [
+        ({}, True),
+        ({"UVICORN_HOST": "127.0.0.1"}, False),
+        ({"UVICORN_UDS": "/run/panel.sock"}, False),
+        ({"UVICORN_SSL_CERTFILE": "cert.pem"}, False),
+    ],
+)
+def test_startup_warns_about_unencrypted_logins(
+    monkeypatch, caplog, settings, warned
+):
+    defaults = {
+        "UVICORN_HOST": "0.0.0.0",
+        "UVICORN_UDS": None,
+        "UVICORN_SSL_CERTFILE": None,
+    }
+    for name, value in {**defaults, **settings}.items():
+        monkeypatch.setattr(marzneshin, name, value)
+    marzneshin.warn_about_settings()
+    assert ("without TLS" in caplog.text) is warned
+
+
+def test_api_schema_is_private_unless_docs_are_on():
+    assert not marzneshin.DOCS
+    assert not marzneshin.app.openapi_url
 
 
 @pytest.mark.parametrize(

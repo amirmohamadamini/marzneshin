@@ -278,13 +278,18 @@ class User(Base):
     @hybrid_property
     def expired(self):
         if self.expire_strategy == "fixed_date":
-            return self.expire_date < datetime.utcnow()
+            # Without a date there is nothing to grant access until.
+            return (
+                self.expire_date is None
+                or self.expire_date < datetime.utcnow()
+            )
         return False
 
     @expired.expression
     def expired(cls):  # pylint: disable=no-self-argument
         return and_(
-            cls.expire_strategy == "fixed_date", cls.expire_date < func.now()
+            cls.expire_strategy == "fixed_date",
+            cls.expire_date.is_(None) | (cls.expire_date < datetime.utcnow()),
         )
 
     @hybrid_property
@@ -593,6 +598,10 @@ class Node(Base):
     address = Column(String(256))
     port = Column(Integer)
     proxy_url = Column(String(512))
+    # SHA-256 of the certificate in use, and of a different one that the node
+    # showed later and that a sudo admin has not accepted yet.
+    certificate_fingerprint = Column(String(64))
+    refused_fingerprint = Column(String(64))
     xray_version = Column(String(32))
     inbounds = relationship(
         "Inbound", back_populates="node", cascade="all, delete"

@@ -283,3 +283,22 @@ def test_quota_warning_once_and_rearm(db, monkeypatch):
         assert service.send_notification.await_count == 2
 
     asyncio.run(check())
+
+
+def test_expiry_filter_uses_utc_on_every_server(db):
+    """The database clock can be in local time, so it is not asked."""
+    now = datetime.utcnow()
+    for name, minutes in (("past", -1), ("future", 1)):
+        db.add(
+            User(
+                username=name,
+                key=name,
+                expire_strategy=UserExpireStrategy.FIXED_DATE,
+                expire_date=now + timedelta(minutes=minutes),
+            )
+        )
+    db.commit()
+    query = select(User.username).where(User.expired)
+    assert db.scalars(query).all() == ["past"]
+    assert "CURRENT_TIMESTAMP" not in str(query).upper()
+    assert "NOW()" not in str(query).upper()

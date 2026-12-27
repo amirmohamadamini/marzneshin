@@ -1,3 +1,6 @@
+import functools
+import hmac
+import inspect
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -7,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.db import crud, User, GetDB
 from app.db.models import Service
 from app.models.admin import Admin, oauth2_scheme
-from app.utils.auth import get_admin_payload
+from app.utils import auth
 from app.utils.system import naive_utc
 
 
@@ -16,16 +19,42 @@ def get_db():
         yield db
 
 
+def releases_locks(route):
+    """Roll back before an error leaves the route.
+
+    The session closes later and needs the event loop for it. Another request
+    waiting for the same row lock can block that loop."""
+    signature = inspect.signature(route)
+
+    @functools.wraps(route)
+    async def wrapped(*args, **kwargs):
+        try:
+            return await route(*args, **kwargs)
+        except Exception:
+            signature.bind(*args, **kwargs).arguments["db"].rollback()
+            raise
+
+    return wrapped
+
+
 def get_admin(
     db: Annotated[Session, Depends(get_db)],
     token: Annotated[str, Depends(oauth2_scheme)],
 ):
-    payload = get_admin_payload(token)
+    # Read before the first query, or it would need a second connection.
+    secret = auth.get_secret_key()
+    payload = auth.get_admin_payload(token, secret)
     if not payload:
         return
 
     dbadmin = crud.get_admin(db, payload["username"])
     if not dbadmin:
+        return
+
+    if not hmac.compare_digest(
+        payload["credential"],
+        auth.credential_tag(dbadmin.hashed_password, secret),
+    ):
         return
 
     if dbadmin.password_reset_at:
@@ -48,6 +77,14 @@ def get_current_admin(admin: Annotated[Admin, Depends(get_admin)]):
         )
 
     return admin
+
+
+def get_db_admin(db: Session, admin: Admin):
+    """The row of the signed-in admin, which can be gone by now."""
+    dbadmin = crud.get_admin(db, admin.username)
+    if not dbadmin or dbadmin.id != admin.id:
+        return get_current_admin(None)
+    return dbadmin
 
 
 def sudo_admin(admin: Annotated[Admin, Depends(get_current_admin)]):

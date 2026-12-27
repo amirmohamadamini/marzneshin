@@ -23,6 +23,10 @@ class MarzNodeDB:
             crud.ensure_node_backends(db, backends, self.id)
             crud.ensure_node_inbounds(db, inbounds, self.id)
 
+    def check_certificate(self, fingerprint: str) -> bool:
+        with GetDB() as db:
+            return crud.check_node_certificate(db, self.id, fingerprint)
+
     def set_status(self, status: NodeStatus, message: str | None = None):
         with GetDB() as db:
             crud.update_node_status(db, self.id, status, message)

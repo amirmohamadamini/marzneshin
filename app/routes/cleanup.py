@@ -168,31 +168,42 @@ def preview(filters: Filters, db: DBDep, admin: SudoAdminDep):
 
 
 def _remove(db, request, actor):
-    ids = set(request.ids)
-    if len(ids) != len(request.ids) or request.confirm_count != len(ids):
-        raise HTTPException(422, "Confirm the exact number of distinct users")
-    stale = HTTPException(409, "Selection changed or expired. Preview again.")
-    issued = int(request.token.split(".", 1)[0])
-    if not 0 <= time() - issued <= 300:
-        raise stale
-    _lock_scope(db, ids, request.filters.service_id)
-    if time() - issued > 300:
-        raise stale
-    current = _snapshot(db, request.filters, actor, issued)
-    approved = {item["id"]: item for item in current["items"]}
-    if not hmac.compare_digest(
-        current["token"], request.token
-    ) or not ids.issubset(approved):
-        raise stale
-    if request.filters.status == "all" and (
-        not request.confirm_admin
-        or any(
-            approved[i]["admin_username"] != request.confirm_admin for i in ids
+    try:
+        ids = set(request.ids)
+        if len(ids) != len(request.ids) or request.confirm_count != len(ids):
+            raise HTTPException(
+                422, "Confirm the exact number of distinct users"
+            )
+        stale = HTTPException(
+            409, "Selection changed or expired. Preview again."
         )
-    ):
-        raise HTTPException(422, "Confirm the admin username")
+        issued = int(request.token.split(".", 1)[0])
+        if not 0 <= time() - issued <= 300:
+            raise stale
+        _lock_scope(db, ids, request.filters.service_id)
+        if time() - issued > 300:
+            raise stale
+        current = _snapshot(db, request.filters, actor, issued)
+        approved = {item["id"]: item for item in current["items"]}
+        if not hmac.compare_digest(
+            current["token"], request.token
+        ) or not ids.issubset(approved):
+            raise stale
+        if request.filters.status == "all" and (
+            not request.confirm_admin
+            or any(
+                approved[i]["admin_username"] != request.confirm_admin
+                for i in ids
+            )
+        ):
+            raise HTTPException(422, "Confirm the admin username")
 
-    return _delete_locked(db, ids)
+        return _delete_locked(db, ids)
+    except Exception:
+        # In this thread: closing the session needs the event loop, which can
+        # be waiting for these locks.
+        db.rollback()
+        raise
 
 
 def _lock_scope(db, ids, service_id=None):

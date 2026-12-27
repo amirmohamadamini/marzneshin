@@ -32,6 +32,16 @@ case "$backend" in
     port=3306
     settings="${backend^^}_ROOT_PASSWORD: $password
       ${backend^^}_DATABASE: marzneshin"
+    if [[ $backend == mysql ]]; then
+      # MariaDB covers the old installer: root and a literal password. This
+      # one covers the current installer: its own user and values from .env.
+      printf 'DB_PASSWORD=%s\nDB_ROOT_PASSWORD=%s\n' "$password" "$(openssl rand -hex 18)" >> .env
+      url='mysql+pymysql://marzneshin:${DB_PASSWORD}@127.0.0.1/marzneshin'
+      settings='MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: marzneshin
+      MYSQL_USER: marzneshin
+      MYSQL_PASSWORD: "${DB_PASSWORD}"'
+    fi
     ;;
   postgres)
     image=postgres:16

@@ -91,4 +91,7 @@ export type NodeBackendType = {
 export type NodeType = z.infer<typeof NodeSchema> & {
     id: number;
     backends: NodeBackendType[];
+    message?: string | null;
+    certificate_fingerprint?: string | null;
+    refused_fingerprint?: string | null;
 };

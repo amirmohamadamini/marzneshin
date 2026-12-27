@@ -7,6 +7,9 @@ CONFIG_DIR="/etc/opt/$APP_NAME"
 DATA_DIR="/var/lib/$APP_NAME"
 NODE_DATA_DIR="/var/lib/$NODE_NAME"
 COMPOSE_FILE="$CONFIG_DIR/docker-compose.yml"
+# GitHub's permanent number of the publishing repository. A name can be
+# renamed and then registered by somebody else, the number cannot.
+PUBLISHER_ID=1493312758
 
 colorized_echo() {
     local color=$1
@@ -258,6 +261,57 @@ fetch_repo_file() {
     fi
 }
 
+repo_lookup() {
+    # Print "<id> <owner/name>" for a path of the GitHub API.
+    local json
+    json=$(fetch_repo_file "https://api.github.com/$1") || return 1
+    if command -v jq >/dev/null 2>&1; then
+        jq -r '"\(.id) \(.full_name)"' <<< "$json"
+    else
+        python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["id"], r["full_name"])' <<< "$json"
+    fi
+}
+
+confirm_repo() {
+    # Resolve the repository by its number before running anything from it.
+    # An explicit MARZNESHIN_REPO is the operator's choice.
+    local id found
+    if [ -n "${MARZNESHIN_REPO:-}" ]; then
+        found=$(repo_lookup "repos/$MARZNESHIN_REPO") || found=""
+    else
+        id=$PUBLISHER_ID
+        if [ -r "$CONFIG_DIR/repository_id" ]; then
+            id=$(cat -- "$CONFIG_DIR/repository_id")
+        fi
+        found=$(repo_lookup "repositories/$id") || found=""
+        if [ -n "$found" ] && [ ! -r "$CONFIG_DIR/repository_id" ] && [[ "${found#* }" != "$FETCH_REPO" ]]; then
+            # Saved before numbers were: an old name of the same repository,
+            # or another one that the operator has to confirm.
+            local other
+            other=$(repo_lookup "repos/$FETCH_REPO") || other=""
+            if [[ "${other%% *}" != "$id" ]]; then
+                colorized_echo red "The saved name $FETCH_REPO does not belong to the known publisher, which is now ${found#* }."
+                colorized_echo red "To update from the publisher, run once: sudo MARZNESHIN_REPO=${found#* } marzneshin update"
+                colorized_echo red "Use MARZNESHIN_REPO=$FETCH_REPO only if that is your own fork."
+                exit 1
+            fi
+        fi
+    fi
+    if ! [[ "$found" =~ ^[0-9]+\ [A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+        colorized_echo red "Could not confirm the publishing repository with GitHub. Nothing was changed."
+        exit 1
+    fi
+    REPO_ID=${found%% *}
+    # The installed image still has the saved name, whatever was chosen now.
+    SAVED_REPO=$(MARZNESHIN_REPO=""; resolve_repo && echo "$FETCH_REPO") || SAVED_REPO=$FETCH_REPO
+    FETCH_REPO=${found#* }
+}
+
+save_repo() {
+    printf '%s\n' "$FETCH_REPO" > "$CONFIG_DIR/repository"
+    printf '%s\n' "$REPO_ID" > "$CONFIG_DIR/repository_id"
+}
+
 download_marzneshin_script() {
     # Download to a temp file first so a failed download never replaces
     # the installed script with an empty or error page.
@@ -287,28 +341,45 @@ install_marzneshin_script() {
             colorized_echo red "Set MARZNESHIN_REPO to the GitHub owner/repository."
             exit 1
         fi
+        confirm_repo
         download_marzneshin_script
     fi
     colorized_echo green "marzneshin script installed successfully"
 }
 
+new_password() {
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+}
+
 install_marzneshin() (
     local database=$1 nightly=$2 tag=latest
     local source="https://raw.githubusercontent.com/$FETCH_REPO/master"
-    local upstream="https://raw.githubusercontent.com/marzneshin/marzneshin/master"
-    local templates="https://raw.githubusercontent.com/marzneshin/marzneshin-deploy/master"
-    local tmp image
+    local tmp image name
     if [ "$nightly" = true ]; then
         tag=nightly
     fi
     image="ghcr.io/${FETCH_REPO,,}-panel:$tag"
+    umask 077
     tmp=$(mktemp -d)
     trap 'rm -rf -- "$tmp"' EXIT
 
-    colorized_echo blue "Fetching compose file"
-    curl -fsSL "$templates/docker-compose-$database.yml" -o "$tmp/docker-compose.yml"
-    sed -i "/^  marzneshin:/,/^  [^[:space:]]/s#^    image: [[:alnum:]_.-]\\+/marzneshin:latest\$#    image: $image#" \
-        "$tmp/docker-compose.yml"
+    if [ "$database" != sqlite ] && [ -n "$(ls -A "$DATA_DIR/mysql" 2>/dev/null)" ] &&
+        ! grep -q '^DB_PASSWORD=' "$CONFIG_DIR/.env" 2>/dev/null; then
+        # The passwords of an existing database are set inside it. Keep the
+        # deployment that knows them.
+        if ! grep -q "image: $database:" "$COMPOSE_FILE" 2>/dev/null; then
+            colorized_echo red "$DATA_DIR/mysql already holds a database with an unknown password. See the migration guide."
+            exit 1
+        fi
+        colorized_echo blue "Keeping the settings of the existing database"
+        sed "/^  marzneshin:/,/^  [^[:space:]]/s#^    image: .*#    image: $image#" \
+            "$COMPOSE_FILE" > "$tmp/docker-compose.yml"
+    else
+        colorized_echo blue "Fetching compose file"
+        fetch_repo_file "$source/deploy/docker-compose-$database.yml" -o "$tmp/docker-compose.yml"
+        sed -i "/^  marzneshin:/,/^  [^[:space:]]/s#^    image: [[:alnum:]_.-]\+/marzneshin:latest\$#    image: $image#" \
+            "$tmp/docker-compose.yml"
+    fi
     if [ "$(panel_image "$tmp/docker-compose.yml")" != "$image" ]; then
         colorized_echo red "The compose template does not contain the expected Marzneshin image."
         exit 1
@@ -316,27 +387,41 @@ install_marzneshin() (
 
     if [ ! -e "$CONFIG_DIR/.env" ]; then
         colorized_echo blue "Fetching example .env file"
-        if [ -n "${GITHUB_TOKEN:-}" ]; then
-            fetch_repo_file "$source/.env.example" -o "$tmp/.env"
-        else
-            curl -fsSL "$upstream/.env.example" -o "$tmp/.env"
-        fi
+        fetch_repo_file "$source/.env.example" -o "$tmp/.env"
     fi
 
-    mkdir -p "$DATA_DIR" "$CONFIG_DIR"
+    # Existing directories keep their mode: other services may use them.
+    for name in "$DATA_DIR" "$CONFIG_DIR"; do
+        if [ ! -d "$name" ]; then
+            mkdir -p "$name"
+        fi
+    done
     if [ -f "$tmp/.env" ] && [ ! -e "$CONFIG_DIR/.env" ]; then
         install -m 600 "$tmp/.env" "$CONFIG_DIR/.env"
     fi
-    install -m 644 "$tmp/docker-compose.yml" "$COMPOSE_FILE"
-    printf '%s\n' "$FETCH_REPO" > "$CONFIG_DIR/repository"
+    if grep -q 'DB_PASSWORD' "$tmp/docker-compose.yml"; then
+        chmod go-rwx "$CONFIG_DIR/.env"
+        for name in DB_PASSWORD DB_ROOT_PASSWORD; do
+            if ! grep -q "^$name=" "$CONFIG_DIR/.env"; then
+                printf '\n%s=%s\n' "$name" "$(new_password)" >> "$CONFIG_DIR/.env"
+            fi
+        done
+    fi
+    install -m 600 "$tmp/docker-compose.yml" "$COMPOSE_FILE"
+    save_repo
     colorized_echo green "Marzneshin files saved in $CONFIG_DIR"
 )
 
-install_marznode_xray_config() {
+install_marznode_xray_config() (
+    if [ -e "$NODE_DATA_DIR/xray_config.json" ]; then
+        colorized_echo blue "Keeping the existing Xray config of marznode"
+        return
+    fi
+    umask 077
     mkdir -p "$NODE_DATA_DIR"
-    curl -fsSL "https://raw.githubusercontent.com/marzneshin/marznode/master/xray_config.json" -o "$NODE_DATA_DIR/xray_config.json"
+    fetch_repo_file "https://raw.githubusercontent.com/$FETCH_REPO/master/deploy/xray_config.json" -o "$NODE_DATA_DIR/xray_config.json"
     colorized_echo green "Sample xray config downloaded for marznode"
-}
+)
 
 uninstall_marzneshin_script() {
     if [ -f "/usr/local/bin/marzneshin" ]; then
@@ -403,18 +488,54 @@ marzneshin_cli() {
 }
 
 
+warn_default_password() {
+    if grep -qE "(PASSWORD: *[\"']?12341234|:12341234@)" "$COMPOSE_FILE"; then
+        colorized_echo yellow "WARNING: the database still uses the well-known default password."
+        colorized_echo yellow "Change it inside the database first, then in the settings. Follow these steps:"
+        colorized_echo yellow "https://github.com/$FETCH_REPO/blob/master/docs/migration.md#database-passwords"
+    fi
+}
+
+restrict_database_files() {
+    # SQLite files hold signing keys and password hashes. Leave them alone
+    # when the panel runs as another user, which may depend on group access.
+    local id user file
+    id=$($COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" ps -aq marzneshin) || return 0
+    [ -n "$id" ] || return 0
+    user=$(docker inspect -f '{{.Config.User}}' "$id") || return 0
+    case "$user" in
+        ""|0|root|0:*|root:*) ;;
+        *)
+            colorized_echo yellow "The panel runs as user $user. Check the access to its database files yourself."
+            return 0
+        ;;
+    esac
+    for file in "$DATA_DIR"/*.sqlite3 "$DATA_DIR"/*.sqlite3-{wal,shm,journal}; do
+        if [ -f "$file" ] && [ ! -L "$file" ]; then
+            chmod go-rwx "$file"
+        fi
+    done
+}
+
 # Upstream migration pins the tested panel by digest. An explicit update
 # moves only that service to the publishing repository's stable channel.
 update_marzneshin() (
-    local current image tmp pulled running
+    local current image tag tmp pulled running renamed
     current=$(panel_image "$COMPOSE_FILE")
+    tag=latest
+    if [[ "$current" == "ghcr.io/${SAVED_REPO,,}-panel:nightly" ]]; then
+        tag=nightly
+    fi
+    image="ghcr.io/${FETCH_REPO,,}-panel:$tag"
+    if [[ "$current" == "ghcr.io/${SAVED_REPO,,}-panel:$tag" && "$current" != "$image" ]]; then
+        renamed=$current
+    fi
     case "$current" in
-        docker.io/amiramini/marzneshin@sha256:2ce40abc703961d5782ed6437148eaf05bc45561e753d5726236ba8f3f31c1ba)
-            image="ghcr.io/${FETCH_REPO,,}-panel:latest"
+        docker.io/amiramini/marzneshin@sha256:2ce40abc703961d5782ed6437148eaf05bc45561e753d5726236ba8f3f31c1ba|"${renamed:-none}")
             docker pull "$image"
             pulled=$(docker image inspect -f '{{.Id}}' "$image")
             running=$(docker image inspect -f '{{.Id}}' "$current")
-            if [[ "$pulled" == "$running" ]]; then
+            if [[ "$pulled" == "$running" && -z "${renamed:-}" ]]; then
                 echo "Already running the latest stable image."
                 return
             fi
@@ -436,6 +557,7 @@ update_marzneshin() (
             ;;
     esac
     $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" up -d --no-deps marzneshin
+    save_repo
     download_marzneshin_script
 )
 
@@ -487,6 +609,7 @@ install_command() {
     if ! command -v curl >/dev/null 2>&1; then
         install_package curl
     fi
+    confirm_repo
     if ! command -v docker >/dev/null 2>&1; then
         install_docker
     fi
@@ -788,12 +911,71 @@ update_command() {
         colorized_echo red "Cannot determine the publishing repository. Check $CONFIG_DIR/repository."
         exit 1
     fi
+    confirm_repo
     colorized_echo blue "Checking panel updates from $FETCH_REPO"
     update_marzneshin
+    restrict_database_files
 
     colorized_echo blue "Marzneshin updated successfully"
+    warn_default_password
 }
 
+
+# Optional: encrypt and authenticate the connection between the panel and the
+# node on this host. The default is a plain connection over loopback.
+node_tls_command() (
+    check_running_as_root
+    if ! is_marzneshin_installed; then
+        colorized_echo red "Marzneshin is not installed!"
+        exit 1
+    fi
+    detect_compose
+    local tmp backup="$COMPOSE_FILE.before-node-tls"
+    if ! sed -n '/^  marznode:/,/^  [^[:space:]]/p' "$COMPOSE_FILE" | grep -qE '^      INSECURE: *"?[Tt]rue"?$'; then
+        colorized_echo red "Expected a marznode service with INSECURE set to \"True\". Nothing was changed."
+        exit 1
+    fi
+    umask 077
+    tmp=$(mktemp -d "$CONFIG_DIR/.node-tls.XXXXXX")
+    trap 'rm -rf -- "$tmp"' EXIT
+
+    # Fails before any change on a panel version without this command.
+    if ! marzneshin_cli node certificate < /dev/null > "$tmp/client.pem" ||
+        ! grep -q 'BEGIN CERTIFICATE' "$tmp/client.pem"; then
+        colorized_echo red "Could not read the panel certificate. Start and update the panel first."
+        exit 1
+    fi
+    awk '
+        /^  [^ ]/ { node = /^  marznode:/ }
+        node && /^      (INSECURE|SSL_KEY_FILE|SSL_CERT_FILE|SSL_CLIENT_CERT_FILE):/ { next }
+        { print }
+        node && /^    environment:/ {
+            print "      INSECURE: \"False\""
+            print "      SSL_KEY_FILE: \"/var/lib/marznode/server.key\""
+            print "      SSL_CERT_FILE: \"/var/lib/marznode/server.cert\""
+            print "      SSL_CLIENT_CERT_FILE: \"/var/lib/marznode/client.pem\""
+        }
+    ' "$COMPOSE_FILE" > "$tmp/docker-compose.yml"
+    $COMPOSE --project-directory "$CONFIG_DIR" -f "$tmp/docker-compose.yml" -p "$APP_NAME" config --quiet
+
+    install -m 600 "$tmp/client.pem" "$NODE_DATA_DIR/client.pem"
+    cp -p "$COMPOSE_FILE" "$backup"
+    # The panel changes first: this fails if it has no plain local node.
+    marzneshin_cli node use-tls < /dev/null
+    chmod --reference="$COMPOSE_FILE" "$tmp/docker-compose.yml"
+    mv "$tmp/docker-compose.yml" "$COMPOSE_FILE"
+    $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" up -d --no-deps marznode
+    $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" restart marzneshin
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if [ -s "$NODE_DATA_DIR/server.key" ]; then break; fi
+        sleep 1
+    done
+    if [ -f "$NODE_DATA_DIR/server.key" ]; then
+        chmod go-rwx "$NODE_DATA_DIR/server.key"
+    fi
+    colorized_echo green "The panel and the local node now use mutual TLS. Check that the node is healthy in the dashboard."
+    colorized_echo blue "The previous Compose file is $backup"
+)
 
 usage() {
     colorized_echo red "Usage: $0 [command]"
@@ -805,6 +987,7 @@ usage() {
     echo "  status          Show status"
     echo "  logs            Show logs"
     echo "  cli             Marzneshin command-line interface"
+    echo "  node-tls        Use mutual TLS between the panel and the local node (optional)"
     echo "  install         Install Marzneshin"
     echo "  update          Update latest version"
     echo "  uninstall       Uninstall Marzneshin"
@@ -825,6 +1008,8 @@ case "$1" in
     shift; logs_command "$@";;
     cli)
     shift; cli_command "$@";;
+    node-tls)
+    shift; node_tls_command "$@";;
     install)
     shift; install_command "$@";;
     update)
