@@ -1065,20 +1065,23 @@ def remove_admin(db: Session, dbadmin: Admin):
     admin_id = dbadmin.id
     # A new transaction, so that a user added just now is seen.
     db.rollback()
-    quotas.before_change(db, admin_id)
-    users = db.scalar(
-        select(func.count(User.id)).where(
-            User.admin_id == admin_id, User.removed.is_(False)
+    try:
+        quotas.before_change(db, admin_id)
+        users = db.scalar(
+            select(func.count(User.id)).where(
+                User.admin_id == admin_id, User.removed.is_(False)
+            )
         )
-    )
-    if users:
+        if users:
+            raise AdminHasUsers(
+                f"This admin still has {users} users. Transfer them to "
+                "another admin or remove them first."
+            )
+        db.delete(dbadmin)
+        db.commit()
+    except Exception:
         db.rollback()
-        raise AdminHasUsers(
-            f"This admin still has {users} users. Transfer them to another "
-            "admin or remove them first."
-        )
-    db.delete(dbadmin)
-    db.commit()
+        raise
     return dbadmin
 
 

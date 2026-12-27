@@ -16,10 +16,12 @@ from alembic import command
 from alembic.config import Config
 from fastapi import HTTPException
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
 from app import marznode
 from app.db import crud
+from app.db.quotas import QuotaError
 from app.db.models import (
     Admin,
     AdminQuota,
@@ -37,7 +39,8 @@ from app.models.node import NodeCreate, NodeModify
 from app.models.proxy import InboundHost as HostInput
 from app.models.proxy import InboundHostResponse
 from app.models.service import ServiceModify
-from app.models.user import UserModify
+from app.models.admin import QuotaSettings
+from app.models.user import InvalidExpiry, UserCreate, UserModify
 from app.routes import admin as admin_routes
 from app.routes import inbounds as host_routes
 from app.routes import node as node_routes
@@ -308,6 +311,87 @@ def test_edit_drops_services_withdrawn_from_the_admin(db, sent):
     edit(db, 1, limited, note="by owner")
     assert {s.id for s in db.get(User, 1).services} == {1}
     assert sent == [(1, {11, 12, 13}, False)]
+
+
+OWNER = SimpleNamespace(
+    id=2,
+    username="owner",
+    is_sudo=False,
+    all_services_access=True,
+    service_ids=[],
+)
+REFUSED = {
+    "already enabled": (HTTPException, "enable_user", 1, ROOT, None),
+    "already disabled": (HTTPException, "disable_user", 3, ROOT, None),
+    "cleanup protection": (
+        HTTPException,
+        "modify_user",
+        1,
+        OWNER,
+        {"protected_from_cleanup": True},
+    ),
+    "expiry": (InvalidExpiry, "modify_user", 1, ROOT, {"note": "text"}),
+}
+
+
+@contextmanager
+def refused(db, error):
+    """The error must not leave a transaction, which would hold locks."""
+    with pytest.raises(error):
+        yield
+    assert not db.in_transaction()
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_refused_change_of_a_user_ends_the_transaction(db, sent, case):
+    error, action, user_id, admin, change = REFUSED[case]
+    user = db.get(User, user_id)
+    if case == "expiry":
+        user.expire_strategy = "start_on_first_use"
+        db.commit()
+    args = (user, db, admin, None)
+    if action == "modify_user":
+        change = UserModify(username=user.username, **change)
+        args = (user, change, db, admin, None)
+    with refused(db, error):
+        asyncio.run(getattr(user_routes, action)(*args))
+    assert not sent
+
+
+def test_refused_quota_changes_end_the_transaction(db, sent):
+    settings = QuotaSettings(
+        mode="actual",
+        user_limit=3,
+        traffic_limit=None,
+        expires_at=None,
+        monthly=False,
+        warning_percent=80,
+    )
+    with refused(db, QuotaError):
+        asyncio.run(admin_routes.set_quota("root", settings, db, ROOT))
+    with refused(db, QuotaError):
+        asyncio.run(admin_routes.reset_quota("owner", db, ROOT))
+    db.add(AdminQuota(admin_id=2, user_limit=3))
+    db.commit()
+    new = UserCreate(username="four", expire_strategy="never", service_ids=[])
+    with refused(db, QuotaError):
+        asyncio.run(user_routes.add_user(new, db, OWNER, None))
+    db.get(User, 1).admin_id = None
+    db.commit()
+    db.add(User(username="more", key="a4", admin_id=2))
+    db.commit()
+    with refused(db, QuotaError):
+        asyncio.run(user_routes.set_owner("one", "owner", db, ROOT))
+
+
+def test_admin_removed_twice_ends_the_transaction(db):
+    gone = db.get(Admin, 2)
+    with Session(db.get_bind()) as other:
+        other.query(User).filter(User.admin_id == 2).update({"admin_id": None})
+        other.delete(other.get(Admin, 2))
+        other.commit()
+    with refused(db, NoResultFound):
+        crud.remove_admin(db, gone)
 
 
 # ---------------------------------------------------------------- nodes

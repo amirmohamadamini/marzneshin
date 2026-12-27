@@ -1,4 +1,6 @@
+import functools
 import hmac
+import inspect
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -15,6 +17,24 @@ from app.utils.system import naive_utc
 def get_db():
     with GetDB() as db:
         yield db
+
+
+def releases_locks(route):
+    """Roll back before an error leaves the route.
+
+    The session closes later and needs the event loop for it. Another request
+    waiting for the same row lock can block that loop."""
+    signature = inspect.signature(route)
+
+    @functools.wraps(route)
+    async def wrapped(*args, **kwargs):
+        try:
+            return await route(*args, **kwargs)
+        except Exception:
+            signature.bind(*args, **kwargs).arguments["db"].rollback()
+            raise
+
+    return wrapped
 
 
 def get_admin(

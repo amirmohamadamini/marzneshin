@@ -6,15 +6,14 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Admin, AdminQuota, Service, User
 from app.dependencies import get_db
-from app.routes import api_router
+from app.routes import api_router, cleanup
 from app.utils import auth
-
 
 OLD = datetime(2000, 1, 1)
 DISABLED = dict(status="disabled", months=1, admin_id=None, service_id=None)
@@ -285,3 +284,16 @@ def test_cleanup_reports_pending_nodes_after_commit(engine, post, monkeypatch):
         200,
         {"deleted": 1, "pending_nodes": 1},
     )
+
+
+def test_refused_cleanup_ends_the_transaction(post, engine):
+    data = preview(post, DISABLED)
+    request = cleanup.Selection(**execution(DISABLED, data, [1, 2]))
+    with Session(engine) as db:
+        db.get(User, 1).enabled = True
+        db.commit()
+    with Session(engine) as db:
+        with pytest.raises(HTTPException) as error:
+            cleanup._remove(db, request, 1)
+        assert error.value.status_code == 409
+        assert not db.in_transaction()

@@ -22,6 +22,7 @@ from app.dependencies import (
     EndDateDep,
     ModifyUsersAccess,
     get_db_admin,
+    releases_locks,
 )
 from app.models.notification import UserNotification
 from app.models.service import ServiceResponse
@@ -121,6 +122,7 @@ def get_users(
 
 
 @router.post("", response_model=UserResponse)
+@releases_locks
 async def add_user(
     new_user: UserCreate,
     db: DBDep,
@@ -170,6 +172,7 @@ async def add_user(
 
 
 @router.post("/reset")
+@releases_locks
 async def reset_users_data_usage(db: DBDep, admin: SudoAdminDep):
     """
     Reset all users data usage,
@@ -181,6 +184,7 @@ async def reset_users_data_usage(db: DBDep, admin: SudoAdminDep):
 
 
 @router.delete("/expired")
+@releases_locks
 async def delete_expired(
     passed_time: int,
     db: DBDep,
@@ -200,6 +204,7 @@ def get_user(db_user: UserDep):
 
 
 @router.put("/{username}", response_model=UserResponse)
+@releases_locks
 async def modify_user(
     db_user: UserDep,
     modifications: UserModify,
@@ -290,6 +295,7 @@ async def modify_user(
 
 
 @router.delete("/{username}")
+@releases_locks
 async def remove_user(
     db_user: UserDep,
     db: DBDep,
@@ -340,6 +346,7 @@ def get_user_services(user: UserDep, db: DBDep, admin: AdminDep):
 
 
 @router.post("/{username}/reset", response_model=UserResponse)
+@releases_locks
 async def reset_user_data_usage(
     db_user: UserDep,
     db: DBDep,
@@ -374,6 +381,7 @@ async def reset_user_data_usage(
 
 
 @router.post("/{username}/enable", response_model=UserResponse)
+@releases_locks
 async def enable_user(
     db_user: UserDep,
     db: DBDep,
@@ -409,6 +417,7 @@ async def enable_user(
 
 
 @router.post("/{username}/disable", response_model=UserResponse)
+@releases_locks
 async def disable_user(
     db_user: UserDep,
     db: DBDep,
@@ -441,6 +450,7 @@ async def disable_user(
 
 
 @router.post("/{username}/revoke_sub", response_model=UserResponse)
+@releases_locks
 async def revoke_user_subscription(
     db_user: UserDep,
     db: DBDep,
@@ -484,6 +494,7 @@ def get_user_usage(
 
 
 @router.put("/{username}/set-owner", response_model=UserResponse)
+@releases_locks
 async def set_owner(
     username: str, admin_username: str, db: DBDep, admin: SudoAdminDep
 ):

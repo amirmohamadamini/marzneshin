@@ -15,7 +15,7 @@ from app import marznode
 from app.db import Session, crud, quotas
 from app.tasks.admin_quotas import reconcile_users
 from app.db.models import Admin as DBAdmin, Service, User
-from app.dependencies import AdminDep, SudoAdminDep, DBDep
+from app.dependencies import AdminDep, SudoAdminDep, DBDep, releases_locks
 from app.models.admin import (
     Admin,
     AdminCreate,
@@ -188,6 +188,7 @@ def get_quota(username: str, db: DBDep, admin: AdminDep):
 
 
 @router.put("/{username}/quota", response_model=QuotaSummary)
+@releases_locks
 async def set_quota(
     username: str, settings: QuotaSettings, db: DBDep, admin: SudoAdminDep
 ):
@@ -199,6 +200,7 @@ async def set_quota(
 
 
 @router.post("/{username}/quota/reset", response_model=QuotaSummary)
+@releases_locks
 async def reset_quota(username: str, db: DBDep, admin: SudoAdminDep):
     account = _account(db, username)
     quotas.reset(db, account)
