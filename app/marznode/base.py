@@ -32,6 +32,8 @@ class MarzNodeBase(ABC):
         self._streaming_task = None
         self.synced = False
         self._collecting = False
+        # Set when the panel gives the node up. It must stay empty then.
+        self._stopped = False
         self._unhealthy_reported = False
 
     @property
@@ -56,13 +58,23 @@ class MarzNodeBase(ABC):
 
         A node keeps its list when the connection closes, so ask it to drop
         all users. Call this with the monitor stopped, or it would send the
-        full list again."""
-        await self._disconnect()
+        full list again. Afterwards the stream is stopped."""
+        self._stopped = True
+        # A list that is being sent right now no longer counts as current.
+        self._cleanup_revision += 1
+
+        async def send_empty_list():
+            async with self._sync_lock:
+                self.synced = False
+                await self._stop_stream()
+                await self._repopulate_users([])
+
         try:
-            await asyncio.wait_for(
-                self._repopulate_users([]), timeout=CLEAR_TIMEOUT
-            )
+            # Waiting for a restart that holds the lock counts too.
+            await asyncio.wait_for(send_empty_list(), timeout=CLEAR_TIMEOUT)
         except Exception as exc:
+            self.synced = False
+            await self._stop_stream()
             logger.warning(
                 "Node %i kept its users (%s)", self.id, type(exc).__name__
             )
@@ -99,11 +111,13 @@ class MarzNodeBase(ABC):
         self._mark_unhealthy()
 
     def _mark_healthy(self):
+        if self._stopped:
+            return
         self.set_status(NodeStatus.healthy)
         self._unhealthy_reported = False
 
     def _mark_unhealthy(self):
-        if self._unhealthy_reported:
+        if self._unhealthy_reported or self._stopped:
             return
         try:
             self.set_status(NodeStatus.unhealthy)
@@ -136,7 +150,12 @@ class MarzNodeBase(ABC):
             if revision == self._cleanup_revision:
                 return update
 
+    def _refuse_if_stopped(self):
+        if self._stopped:
+            raise RuntimeError("The panel no longer manages this node")
+
     async def _snapshot(self, *, cleanup=False):
+        self._refuse_if_stopped()
         if not cleanup:
             # The list read below contains every change queued so far. Sent
             # after it, an old update would undo a newer one.
@@ -221,6 +240,7 @@ class MarzNodeBase(ABC):
         self, name: str, config: str, config_format: int
     ):
         async with self._sync_lock:
+            self._refuse_if_stopped()
             try:
                 await self._stub.RestartBackend(
                     RestartBackendRequest(

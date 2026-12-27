@@ -133,6 +133,65 @@ def test_clear_users_when_a_node_is_given_up(transport, failure, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("transport", [MarzNodeGRPCIO, MarzNodeGRPCLIB])
+@pytest.mark.parametrize("restart", ["before", "during", "stuck"])
+def test_restart_does_not_refill_a_node_that_is_given_up(
+    transport, restart, monkeypatch
+):
+    monkeypatch.setattr("app.marznode.base.CLEAR_TIMEOUT", 0.2)
+
+    async def run():
+        node = client(transport)
+        close = AsyncMock() if transport is MarzNodeGRPCIO else Mock()
+        node._channel = SimpleNamespace(close=close)
+        node._monitor_task = asyncio.create_task(asyncio.Event().wait())
+        node.list_users.return_value = ["everyone"]
+        sent = []
+        sending, go_on = asyncio.Event(), asyncio.Event()
+
+        async def pause(*args):
+            sending.set()
+            await go_on.wait()
+
+        async def repopulate(users):
+            if restart == "during" and not users:
+                await pause()
+            sent.append(users)
+
+        node._repopulate_users = repopulate
+        node._stub = SimpleNamespace(
+            RestartBackend=AsyncMock(
+                side_effect=None if restart == "during" else pause
+            )
+        )
+        node._stream_user_updates = AsyncMock(side_effect=asyncio.Event().wait)
+        actions = [
+            lambda: node.stop(clear_users=True),
+            lambda: node.restart_backend("xray", "{}", 1),
+        ]
+        if restart != "during":
+            actions.reverse()
+        first = asyncio.create_task(actions[0]())
+        await sending.wait()
+        second = asyncio.create_task(actions[1]())
+        await asyncio.sleep(0.01)
+        if restart != "stuck":
+            go_on.set()
+        stop = first if restart == "during" else second
+        restarted = second if restart == "during" else first
+        cleared = await asyncio.wait_for(stop, 1)
+        assert cleared is (restart != "stuck")
+        go_on.set()
+        with pytest.raises(RuntimeError):
+            await restarted
+        assert sent == ([] if restart == "stuck" else [[]])
+        assert node._streaming_task is None and not node.synced
+        # The row says disabled by now, or belongs to the new address.
+        node.set_status.assert_not_called()
+
+    asyncio.run(run())
+
+
 def test_database_outage_does_not_stop_recovery(caplog):
     node = client(MarzNodeGRPCIO)
     node.set_status.side_effect = SQLAlchemyError("private query")

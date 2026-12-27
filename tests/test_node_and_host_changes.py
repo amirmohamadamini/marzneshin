@@ -85,7 +85,7 @@ def db(request, tmp_path):
         other = Service(id=2, name="other", inbounds=inbounds[2:])
         db.add_all(
             [
-                Node(id=i, name=f"node-{i}", address=f"n{i}")
+                Node(id=i, name=f"node-{i}", address=f"n{i}", port=53042)
                 for i in range(11, 14)
             ]
         )
@@ -418,7 +418,8 @@ def test_disabled_node_is_told_to_drop_its_users(db, connected, cleared):
     node = change_node(db, status="disabled")
     connected.stop.assert_awaited_once_with(clear_users=True)
     assert 11 not in marznode.nodes
-    assert node.message == (None if cleared else node_routes.USERS_REMAIN)
+    assert (node.message is None) is cleared
+    assert cleared or "n11 port 53042" in node.message
     assert change_node(db, status="healthy").message is None
 
 
@@ -427,11 +428,34 @@ def test_deleted_node_is_told_to_drop_its_users(db, connected, cleared):
     connected.stop.return_value = cleared
     result = asyncio.run(node_routes.remove_node(11, db, ROOT))
     connected.stop.assert_awaited_once_with(clear_users=True)
-    assert bool(result["message"]) is not cleared
+    assert (result["message"] is None) is cleared
+    assert cleared or "n11 port 53042" in result["message"]
 
 
-def test_reconnecting_a_node_keeps_its_users(db, connected):
-    change_node(db, name="renamed")
+@pytest.mark.parametrize("cleared", [True, False])
+@pytest.mark.parametrize("change", [{"address": "new"}, {"port": 6000}])
+def test_old_server_of_a_moved_node_drops_its_users(
+    db, connected, change, cleared
+):
+    connected.stop.return_value = cleared
+    node = change_node(db, **change)
+    connected.stop.assert_awaited_once_with(clear_users=True)
+    marznode.operations.add_node.assert_awaited_once()
+    assert (node.message is None) is cleared
+    assert cleared or "n11 port 53042" in node.message
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "renamed"},
+        {"usage_coefficient": 2},
+        {"connection_backend": "grpclib", "proxy_url": "socks5://localhost:1"},
+        {"name": "renamed", "address": "n11", "port": 53042},
+    ],
+)
+def test_reconnecting_a_node_keeps_its_users(db, connected, change):
+    change_node(db, **change)
     connected.stop.assert_awaited_once_with(clear_users=False)
 
 

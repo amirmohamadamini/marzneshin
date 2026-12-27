@@ -290,8 +290,9 @@ confirm_repo() {
             local other
             other=$(repo_lookup "repos/$FETCH_REPO") || other=""
             if [[ "${other%% *}" != "$id" ]]; then
-                colorized_echo red "Cannot confirm that $FETCH_REPO is still the repository you installed from."
-                colorized_echo red "If you trust it, run once with MARZNESHIN_REPO=$FETCH_REPO."
+                colorized_echo red "The saved name $FETCH_REPO does not belong to the known publisher, which is now ${found#* }."
+                colorized_echo red "To update from the publisher, run once: sudo MARZNESHIN_REPO=${found#* } marzneshin update"
+                colorized_echo red "Use MARZNESHIN_REPO=$FETCH_REPO only if that is your own fork."
                 exit 1
             fi
         fi
@@ -301,7 +302,8 @@ confirm_repo() {
         exit 1
     fi
     REPO_ID=${found%% *}
-    SAVED_REPO=$FETCH_REPO
+    # The installed image still has the saved name, whatever was chosen now.
+    SAVED_REPO=$(MARZNESHIN_REPO=""; resolve_repo && echo "$FETCH_REPO") || SAVED_REPO=$FETCH_REPO
     FETCH_REPO=${found#* }
 }
 

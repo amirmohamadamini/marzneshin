@@ -136,7 +136,9 @@ The default `UVICORN_HOST="0.0.0.0"` is unchanged and accepts connections from a
 
 The installer takes its Compose files, `.env.example` and the sample Xray config from this repository. New directories are readable by root only. `docker-compose.yml` and `.env` have mode 600, and a new SQLite database can only be read by the user that runs the panel. Docker Compose needs `sudo` to read these files.
 
-`sudo marzneshin update` finds the publishing repository by its permanent GitHub number, saved in `/etc/opt/marzneshin/repository_id`, so renaming the repository does not break updates. It stops if the saved name belongs to another repository. If you installed from your own fork before this file existed, confirm it once with `sudo MARZNESHIN_REPO=owner/repository marzneshin update`. An update removes access for other users from existing SQLite files when the panel runs as root. It does not change directories, certificates or the files of a [non-root panel](#optional-non-root-panel). To tighten older files by hand, run the following. Skip the data directory if a reverse proxy reads a socket or certificates there as another user.
+`sudo marzneshin update` finds the publishing repository by its permanent GitHub number, saved in `/etc/opt/marzneshin/repository_id`, so renaming the repository does not break updates. It stops if the saved name belongs to another repository, and shows the current name of the publisher to use instead. If you installed from your own fork before this file existed, confirm it once with `sudo MARZNESHIN_REPO=owner/repository marzneshin update`.
+
+An update still runs the old command and installs the new one at the end. Run `sudo marzneshin update` a second time after updating to v0.8.3. Only then does it warn about an old default database password and remove access for other users from existing SQLite files, if the panel runs as root. It does not change directories, certificates or the files of a [non-root panel](#optional-non-root-panel). To tighten older files by hand, run the following. Skip the data directory if a reverse proxy reads a socket or certificates there as another user.
 
 ```sh
 sudo chmod 600 /etc/opt/marzneshin/.env /etc/opt/marzneshin/docker-compose.yml
@@ -220,9 +222,11 @@ The direct bcrypt implementation accepts existing panel hashes without rewriting
 
 ### Login limit and password length
 
-After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. After 100 failed logins within five minutes for any usernames, a client gets 429 for all of them. This second limit does not apply to private and loopback addresses or a Unix socket, because all visitors behind a reverse proxy can share one. The count is kept in memory, so restarting the panel also clears it.
+After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. After 100 failed logins within five minutes for any usernames, a client gets 429 for all of them. This second limit does not apply to private, carrier-grade NAT (`100.64.0.0/10`) and loopback addresses or a Unix socket, because all visitors behind a reverse proxy can share one. The count is kept in memory, so restarting the panel also clears it.
 
 The panel reads the client address from `X-Forwarded-For` only when the reverse proxy connects from `127.0.0.1`. For a proxy on another address, set the `FORWARDED_ALLOW_IPS` environment variable of the panel to the exact address the proxy connects from, such as `172.18.0.2`. Separate several proxies with commas. Address ranges are not supported. Without this setting all visitors share the proxy's address, and one of them can block logins for an admin's username.
+
+Behind a CDN, all visitors have the CDN's address, so one of them can block logins for everybody. Let the reverse proxy restore the real client address first. In nginx, add one `set_real_ip_from` line for each address range that the CDN publishes, and set `real_ip_header` to the header the CDN sends, such as `CF-Connecting-IP` for Cloudflare. Do not accept that header from any other address.
 
 Never set `FORWARDED_ALLOW_IPS` to `*`. The panel then trusts the first `X-Forwarded-For` value, which a visitor can fake to avoid the login limit. With an exact address it uses the last value that is not a trusted proxy. The proxy must add the visitor's address to the header or overwrite it.
 
@@ -246,7 +250,7 @@ Check integrations and resellers for these changes:
 - `DELETE /api/admins/{username}` and `marzneshin cli admin delete` refuse an admin who still owns users. Transfer each user with `PUT /api/users/{username}/set-owner?admin_username=...` or remove them. Removed users do not count.
 - Taking a service away from an admin does not change existing users at once. A user loses the service the next time that admin edits the user.
 - `is_sudo` together with `"enabled": false` gets 422 on creation, edit and promotion. The switch never blocked sudo accounts. A sudo account stored as disabled can still log in. To end its access, remove its sudo role in the CLI and then disable it, or delete it.
-- Disabling or deleting a node sends it an empty user list first. If that fails, the node's message or the reply to `DELETE /api/nodes/{id}` says so, and its users can stay connected until Marznode is stopped on that server. Restarting the panel or editing a node keeps its users connected.
+- Disabling or deleting a node sends it an empty user list first. The same goes for the old server when a node gets another address or port. If that fails within five seconds, the node's message or the reply to `DELETE /api/nodes/{id}` names the server, and its users can stay connected until Marznode is stopped there. If the new address leads to the same server, its users disconnect until the panel has connected again. Restarting the panel or changing only the name, proxy or usage coefficient of a node keeps its users connected.
 
 ## Node connections and rollback
 

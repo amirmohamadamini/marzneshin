@@ -36,8 +36,9 @@ from app.tasks.data_usage_percent_reached import (
 
 logger = logging.getLogger(__name__)
 
-# The most bytes that one reply of a node can plausibly hold for one user and
-# for all of them. A full 10 Gbit/s link needs a day for the first number.
+# The most bytes that one reply of a node, by default every 30 seconds, may hold
+# for one user and for all of them. This keeps the counters from overflowing. It
+# does not stop a hostile node from charging the users it serves.
 MAX_USER_SAMPLE = 2**47
 MAX_NODE_SAMPLE = 2**50
 

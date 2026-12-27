@@ -128,7 +128,9 @@ def test_successful_logins_leave_nothing_behind(login):
     assert not routes._failed_networks
 
 
-@pytest.mark.parametrize("ip", [None, "127.0.0.1", "172.18.0.2", "fd00::1"])
+@pytest.mark.parametrize(
+    "ip", [None, "127.0.0.1", "172.18.0.2", "100.64.0.1", "fd00::1"]
+)
 def test_visitors_behind_an_unknown_proxy_do_not_lock_out_each_other(
     login, ip
 ):

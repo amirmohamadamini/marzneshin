@@ -42,7 +42,7 @@ router = APIRouter(prefix="/nodes", tags=["Node"])
 # How long an open log can outlive the access of its reader, in seconds.
 LOG_ACCESS_INTERVAL = 5
 USERS_REMAIN = (
-    "The node could not be told to disconnect its users. "
+    "The node at {} port {} could not be told to disconnect its users. "
     "Stop Marznode on that server to end their access."
 )
 
@@ -217,14 +217,17 @@ async def modify_node(
     if changed != connection:
         _check_encryption(*changed)
 
+    server = db_node.address, db_node.port
     db_node = crud.update_node(db, db_node, modified_node)
 
-    disabled = db_node.status == NodeStatus.disabled
+    # A server that the panel leaves must not keep serving users.
+    moved = server != (db_node.address, db_node.port)
     cleared = await marznode.operations.remove_node(
-        db_node.id, clear_users=disabled
+        db_node.id,
+        clear_users=moved or db_node.status == NodeStatus.disabled,
     )
     if not cleared:
-        db_node.message = USERS_REMAIN
+        db_node.message = USERS_REMAIN.format(*server)
         db.commit()
     if db_node.status != NodeStatus.disabled:
         certificate = get_tls_certificate(db)
@@ -267,11 +270,12 @@ async def remove_node(node_id: int, db: DBDep, admin: SudoAdminDep):
         raise HTTPException(status_code=404, detail="Node not found")
 
     name = db_node.name
+    server = db_node.address, db_node.port
     crud.remove_node(db, db_node)
     cleared = await marznode.operations.remove_node(node_id, clear_users=True)
 
     logger.info("Node `%s` deleted", name)
-    return {"message": None if cleared else USERS_REMAIN}
+    return {"message": None if cleared else USERS_REMAIN.format(*server)}
 
 
 @router.get("/{node_id}/usage", response_model=TrafficUsageSeries)

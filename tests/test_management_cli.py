@@ -144,7 +144,8 @@ def test_update_without_a_saved_number(host):
     renamed = {"REPO": "New/marzneshin", "OTHER_ID": "7"}
     calls = run("update", ok=False, **renamed)
     assert "script.sh" not in calls and "pull" not in calls
-    assert "MARZNESHIN_REPO=Example/Marzneshin" in calls
+    assert "sudo MARZNESHIN_REPO=New/marzneshin marzneshin update" in calls
+    assert "MARZNESHIN_REPO=Example/Marzneshin only if" in calls
     # GitHub cannot be reached.
     assert "script.sh" not in run("update", ok=False, REPO_ID="0")
     assert file.read_bytes() == before
@@ -154,6 +155,19 @@ def test_update_without_a_saved_number(host):
     run("update", MARZNESHIN_REPO="Example/Marzneshin", **own)
     assert (project / "repository_id").read_text() == "42\n"
     assert "master/script.sh" in run("update", **own)
+
+
+def test_update_moves_to_the_publisher_that_the_message_names(host):
+    file, run = host
+    old = "ghcr.io/example/marzneshin-panel:nightly"
+    file.write_text(file.read_text().replace(IMAGE, old))
+    calls = run(
+        "update", MARZNESHIN_REPO="New/marzneshin", REPO="New/marzneshin"
+    )
+    assert "New/marzneshin/master/script.sh" in calls
+    assert "image: ghcr.io/new/marzneshin-panel:nightly" in file.read_text()
+    saved = file.parent / "repository"
+    assert saved.read_text() == "New/marzneshin\n"
 
 
 @pytest.mark.parametrize("database", ["sqlite", "mysql", "mariadb"])
