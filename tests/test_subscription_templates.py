@@ -116,7 +116,9 @@ def call(use_engine, monkeypatch):
     def request(actor, path, method="GET", body=None):
         headers = [(b"content-type", b"application/json")]
         if actor:
-            token = auth.create_admin_token(actor, is_sudo=actor == "root")
+            token = auth.create_admin_token(
+                actor, None, is_sudo=actor == "root"
+            )
             headers.append((b"authorization", f"Bearer {token}".encode()))
         messages = []
         route, _, query = path.partition("?")

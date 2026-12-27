@@ -1,3 +1,4 @@
+import hmac
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db import crud, User, GetDB
 from app.db.models import Service
 from app.models.admin import Admin, oauth2_scheme
-from app.utils.auth import get_admin_payload
+from app.utils import auth
 from app.utils.system import naive_utc
 
 
@@ -20,12 +21,20 @@ def get_admin(
     db: Annotated[Session, Depends(get_db)],
     token: Annotated[str, Depends(oauth2_scheme)],
 ):
-    payload = get_admin_payload(token)
+    # Read before the first query, or it would need a second connection.
+    secret = auth.get_secret_key()
+    payload = auth.get_admin_payload(token, secret)
     if not payload:
         return
 
     dbadmin = crud.get_admin(db, payload["username"])
     if not dbadmin:
+        return
+
+    if not hmac.compare_digest(
+        payload["credential"],
+        auth.credential_tag(dbadmin.hashed_password, secret),
+    ):
         return
 
     if dbadmin.password_reset_at:

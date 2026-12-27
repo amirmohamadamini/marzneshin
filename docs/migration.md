@@ -212,13 +212,15 @@ The direct bcrypt implementation accepts existing panel hashes without rewriting
 
 ### Login limit and password length
 
-After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. The count is kept in memory, so restarting the panel also clears it.
+After 10 failed logins within five minutes for the same client and username, the panel answers 429 with a `Retry-After` header, even to the correct password. An IPv4 client counts by its full address and an IPv6 client by its /64 network, because one visitor usually has the whole block. IPv4-mapped addresses such as `::ffff:192.0.2.1` count as IPv4. A successful login clears the count. After 100 failed logins within five minutes for any usernames, a client gets 429 for all of them. This second limit does not apply to private and loopback addresses or a Unix socket, because all visitors behind a reverse proxy can share one. The count is kept in memory, so restarting the panel also clears it.
 
 The panel reads the client address from `X-Forwarded-For` only when the reverse proxy connects from `127.0.0.1`. For a proxy on another address, set the `FORWARDED_ALLOW_IPS` environment variable of the panel to the exact address the proxy connects from, such as `172.18.0.2`. Separate several proxies with commas. Address ranges are not supported. Without this setting all visitors share the proxy's address, and one of them can block logins for an admin's username.
 
 Never set `FORWARDED_ALLOW_IPS` to `*`. The panel then trusts the first `X-Forwarded-For` value, which a visitor can fake to avoid the login limit. With an exact address it uses the last value that is not a trusted proxy. The proxy must add the visitor's address to the header or overwrite it.
 
-A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visitors share one login limit. To tell them apart, let the panel listen on `127.0.0.1` and connect the proxy to that port instead.
+A panel behind a Unix socket (`UVICORN_UDS`) sees no client address, so all visitors share one login limit per username. To tell them apart, let the panel listen on `127.0.0.1` and connect the proxy to that port instead.
+
+Admin sessions belong to the stored password they were created with. They end when the password is changed or the account is deleted and created again. Tokens from versions before v0.8.3 are refused, so every admin logs in once after the update and API integrations need a new token. Going back to an older version needs no further login, because it accepts the new tokens.
 
 Passwords set in the dashboard, the API or the CLI need at least 8 characters, including `SUDO_PASSWORD` for `admin import-from-env`. Shorter passwords that already exist keep working until they are changed.
 

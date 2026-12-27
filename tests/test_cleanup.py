@@ -99,7 +99,7 @@ def post(engine, monkeypatch):
         headers = [(b"content-type", b"application/json")]
         if username:
             token = auth.create_admin_token(
-                username, is_sudo=username == "root"
+                username, None, is_sudo=username == "root"
             )
             headers.append((b"authorization", f"Bearer {token}".encode()))
         messages = []

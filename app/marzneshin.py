@@ -29,6 +29,7 @@ from app.config.env import (
     TASKS_EXPIRE_DAYS_REACHED_INTERVAL,
     TASKS_RESET_USER_DATA_USAGE,
 )
+from app.body_limit import LimitBody
 from app.dashboard import DashboardFiles
 from app.security_headers import SecurityHeaders
 from app.db.quotas import QuotaError
@@ -81,6 +82,9 @@ add_pagination(app)
 def home_page():
     return render_template(HOME_PAGE_TEMPLATE)
 
+
+# Added first, so that its errors get the headers of the others.
+app.add_middleware(LimitBody)
 
 app.add_middleware(
     CORSMiddleware,

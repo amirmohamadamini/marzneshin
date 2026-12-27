@@ -7,11 +7,12 @@ from fastapi import APIRouter, Body, Query
 from fastapi import HTTPException, WebSocket
 from fastapi_pagination.ext.sqlalchemy import paginate
 from fastapi_pagination.links import Page
-from starlette.websockets import WebSocketDisconnect, WebSocketState
+from starlette.concurrency import run_in_threadpool
+from starlette.websockets import WebSocketDisconnect
 from grpclib.exceptions import StreamTerminatedError, GRPCError
 
 from app import marznode
-from app.db import crud, get_tls_certificate
+from app.db import GetDB, crud, get_tls_certificate
 from app.db.models import Node
 from app.dependencies import (
     DBDep,
@@ -36,6 +37,8 @@ from app.utils.proxy import proxy_update
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["Node"])
 
+# How long an open log can outlive the access of its reader, in seconds.
+LOG_ACCESS_INTERVAL = 5
 USERS_REMAIN = (
     "The node could not be told to disconnect its users. "
     "Stop Marznode on that server to end their access."
@@ -93,38 +96,78 @@ def get_node(node_id: int, db: DBDep, admin: SudoAdminDep):
     return db_node
 
 
+def _may_read_logs(token: str) -> bool:
+    # A new session, so that later changes to the account are seen. It also
+    # keeps an open socket from holding a database connection.
+    with GetDB() as db:
+        admin = get_admin(db, token)
+    return bool(admin and admin.is_sudo)
+
+
+async def _until_denied(token: str):
+    while True:
+        await asyncio.sleep(LOG_ACCESS_INTERVAL)
+        try:
+            if not await run_in_threadpool(_may_read_logs, token):
+                return
+        except sqlalchemy.exc.SQLAlchemyError as error:
+            logger.warning(
+                "Log access check failed (%s)", type(error).__name__
+            )
+
+
+async def _until_closed(websocket: WebSocket):
+    while (await websocket.receive())["type"] != "websocket.disconnect":
+        pass
+
+
 @router.websocket("/{node_id}/{backend}/logs")
 async def node_logs(
     node_id: int,
     backend: str,
     websocket: WebSocket,
-    db: DBDep,
     include_buffer: bool = True,
 ):
     token = websocket.query_params.get("token", "") or websocket.headers.get(
         "Authorization", ""
     ).removeprefix("Bearer ")
-    admin = get_admin(db, token)
 
-    if not admin or not admin.is_sudo:
+    if not await run_in_threadpool(_may_read_logs, token):
         return await websocket.close(reason="You're not allowed", code=4403)
 
-    if not marznode.nodes.get(node_id):
+    node = marznode.nodes.get(node_id)
+    if not node:
         return await websocket.close(reason="Node not found", code=4404)
 
-    await websocket.accept()
-    try:
-        async for line in marznode.nodes[node_id].get_logs(
+    async def send_lines():
+        async for line in node.get_logs(
             name=backend, include_buffer=include_buffer
         ):
             await websocket.send_text(line)
+
+    await websocket.accept()
+    # A quiet node sends nothing for hours, so access is checked on its own.
+    lines, denied, closed = tasks = [
+        asyncio.create_task(send_lines()),
+        asyncio.create_task(_until_denied(token)),
+        asyncio.create_task(_until_closed(websocket)),
+    ]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if denied.done():
+            await websocket.close(reason="You're not allowed", code=4403)
+        elif not closed.done():
+            lines.result()
+            await websocket.close()
     except WebSocketDisconnect:
         logger.debug("websocket disconnected")
     except (StreamTerminatedError, GRPCError):
         logger.info("node %i detached", node_id)
+        await websocket.close()
     finally:
-        if websocket.state == WebSocketState.CONNECTED:
-            await websocket.close()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @router.put("/{node_id}", response_model=NodeResponse)

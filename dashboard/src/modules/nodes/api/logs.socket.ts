@@ -55,7 +55,8 @@ export const useNodesLog = (node: NodeType, backend: string) => {
             onMessage: (e: any) => {
                 updateLogs((prevLogs) => [...prevLogs, e.data]);
             },
-            shouldReconnect: () => true,
+            // 4403: the session has ended or lost its access.
+            shouldReconnect: (event) => event.code !== 4403,
             reconnectAttempts: 10,
             reconnectInterval: 1000,
         },

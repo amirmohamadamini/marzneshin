@@ -120,7 +120,7 @@ def call(api, monkeypatch):
         headers = [(b"content-type", b"application/json")]
         if actor:
             token = auth.create_admin_token(
-                actor, is_sudo=actor in {"root", "otherroot"}
+                actor, None, is_sudo=actor in {"root", "otherroot"}
             )
             headers.append((b"authorization", f"Bearer {token}".encode()))
         messages = []

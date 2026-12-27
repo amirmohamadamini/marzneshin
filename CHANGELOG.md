@@ -32,6 +32,10 @@
 - Turning off **Modify users access** for an admin now also blocks creating users.
 - When an admin edits a user, services that were withdrawn from that admin are removed from the user. Edits by sudo admins keep them.
 - A sudo admin can no longer be saved as disabled, because the switch never applied to sudo accounts. Accounts already stored that way keep working and can be edited.
+- **Everyone logs in once more after this update.** Admin sessions are now tied to the stored password and end when it changes in any way, including a database restore. API integrations with a stored token need a new one, also with `JWT_ACCESS_TOKEN_EXPIRE_MINUTES=0`. See [login limit and sessions](docs/migration.md#login-limit-and-password-length).
+- An open node log closes within a few seconds when the admin's session ends or loses sudo access.
+- Admin login also answers 429 after 100 failed attempts from one client for any usernames, and blocked usernames stay blocked for the full five minutes. Private addresses and Unix sockets are exempt from this second limit.
+- Requests over 8 MiB, and login requests over 64 KiB, get 413 while they arrive.
 - Requests of an admin whose account was just deleted get 401. See [admins, users and nodes](docs/migration.md#access-rules-for-admins-and-nodes) for all changes to access rules.
 - Removed endpoints that had no effect: `GET` and `PUT /api/system/settings/telegram` and `POST /api/nodes/{id}/resync`. Telegram is configured in `.env`.
 - Removed settings that had no effect: `RECURRENT_NOTIFICATIONS_TIMEOUT`, `NUMBER_OF_RECURRENT_NOTIFICATIONS` and `DISABLE_RECORDING_NODE_USAGE`. Leftover lines in `.env` are ignored.
