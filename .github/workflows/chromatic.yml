@@ -1,14 +1,16 @@
 name: Chromatic
 
-on: workflow_call
+on:
+  workflow_call:
+    secrets:
+      CHROMATIC_PROJECT_TOKEN:
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-chromatic
   cancel-in-progress: true
 
 permissions:
-  pull-requests: write
-  actions: write
   contents: read
 
 jobs:
@@ -17,15 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CI: true
+    outputs:
+      url: ${{ steps.chromatic.outputs.url }}
+      build-url: ${{ steps.chromatic.outputs.buildUrl }}
+      storybook-url: ${{ steps.chromatic.outputs.storybookUrl }}
     defaults:
       run:
         working-directory: ./dashboard
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
         with:
           version: 9
@@ -34,7 +41,7 @@ jobs:
         run: |
           echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
 
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         name: Setup pnpm cache
         with:
           path: ${{ env.STORE_PATH }}
@@ -49,7 +56,7 @@ jobs:
         run: pnpm run build-storybook
 
       - name: ⚡ Run chromatic
-        uses: chromaui/action@latest
+        uses: chromaui/action@b89b03bdfe16d94ac5117dde8d322d02d278d9ff # v19.0.3
         id: chromatic
         with:
           projectToken: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
@@ -64,10 +71,19 @@ jobs:
       - name: Publish Chromatic Action Summary
         run: echo -e "| Results |  |\n| --- | --- |\n| Build Results | ${{steps.chromatic.outputs.buildUrl}} |\n| Storybook Preview | ${{steps.chromatic.outputs.storybookUrl}} |\n| Component Count | ${{steps.chromatic.outputs.componentCount}} |" >> $GITHUB_STEP_SUMMARY
 
+  # Separate, so that no code of the branch runs with the write permission.
+  comment:
+    name: Link the preview
+    if: github.event_name == 'pull_request'
+    needs: chromatic
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
       - name: Publish Chromatic Link in the comments
-        uses: dannyhw/storybook-chromatic-link-comment@v0.11
+        uses: dannyhw/storybook-chromatic-link-comment@f44e4cd606de2de337afec3b7ddb6996ee8dfaf4 # v0.11
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          review-url: ${{ steps.chromatic.outputs.url }}
-          build-url: ${{ steps.chromatic.outputs.buildUrl }}
-          storybook-url: ${{ steps.chromatic.outputs.storybookUrl }}
+          review-url: ${{ needs.chromatic.outputs.url }}
+          build-url: ${{ needs.chromatic.outputs.build-url }}
+          storybook-url: ${{ needs.chromatic.outputs.storybook-url }}

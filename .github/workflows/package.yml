@@ -21,38 +21,40 @@ on:
     - cron: "0 3 * * *"
 
 permissions:
-  contents: write # nightly release
-  packages: write # push to ghcr.io
+  contents: read
 
 jobs:
-  build-docker-image:
+  # Dependency scripts run here, without write access or registry logins.
+  dashboard:
     runs-on: ubuntu-latest
     outputs:
-      digest: ${{ steps.release.outputs.digest }}
+      commit: ${{ steps.commit.outputs.sha }}
     env:
       VITE_BASE_API: /api/
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
           ref: ${{ github.event.inputs.git-ref }}
-          # Keep the write token out of .git/config (and the image) while
-          # dependency scripts run.
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - name: Note the commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
         with:
           version: 9
 
       - name: Use Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.x'
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
         working-directory: ./dashboard/
 
       - name: Build Dashboard
@@ -61,11 +63,46 @@ jobs:
         run: npm run build --if-present -- --outDir 'dist' --assetsDir 'static'
         working-directory: ./dashboard/
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dashboard
+          path: dashboard/dist/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  build-docker-image:
+    needs: dashboard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # nightly release
+      packages: write # push to ghcr.io
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          # The same commit, even if the branch moved on.
+          ref: ${{ needs.dashboard.outputs.commit }}
+          # Keep the write token out of .git/config and the image.
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dashboard
+          path: dashboard/dist/
+
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
 
       - name: Set image repository
         id: image
@@ -73,7 +110,7 @@ jobs:
         run: printf 'repository=ghcr.io/%s-panel\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -82,12 +119,12 @@ jobs:
       - name: Build and push
         id: release
         if: ${{ github.event_name == 'push' }}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,version=2
-          cache-to: type=gha,version=2,mode=min,ignore-error=true
+          # No cache: other workflow runs can write to it.
+          no-cache: true
           push: true
           tags: |
             ${{ steps.image.outputs.repository }}:latest
@@ -107,7 +144,7 @@ jobs:
           done
           sha256sum *.tar.gz > SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: github.event_name == 'push'
         with:
           name: release-images
@@ -118,7 +155,7 @@ jobs:
 
       - name: Nightly build and push for docker
         if: ${{ github.event_name == 'schedule' || github.event.inputs.build-target == 'nightly'}}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
